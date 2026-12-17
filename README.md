@@ -31,9 +31,13 @@ Netlify kan geen blijvende server (WebSockets) draaien. Daarom is er geen server
 3. Toeschouwers vullen dezelfde code in bij **Kijk mee**.
 4. De organisator start zodra beide spelers er zijn.
 
+### Scheidsrechter op de beamer
+
+Kies bij **Battle organiseren** voor **Ik leid, op de beamer**. De organisator speelt dan niet mee: twee leerlingen doen mee met de code, en de scheidsrechter start de battle. Code, zin en scores staan groot in beeld, zodat de hele groep vanaf de beamer meekijkt. Valt een speler weg, dan gaat de battle terug naar de wachtkamer (score weer 0-0) en kan een ander die plek innemen.
+
 ## Grenzen
 
-- **Het tabblad van de organisator moet open blijven.** Sluit dat, dan stopt de battle voor iedereen.
+- **Het tabblad van de organisator moet open blijven.** Sluit dat, dan stopt de battle voor iedereen. Met een scheidsrechter op de beamer hebben de spelers dat probleem niet.
 - De organisator heeft een paar milliseconden voordeel: diens toetsen hoeven niet over het netwerk.
 - De organisator kan met wat moeite in de eigen browser valsspelen. Voor een klaswedstrijd prima, voor een echte competitie niet.
 - Strenge (school)netwerken blokkeren soms WebRTC. Zonder eigen TURN-server lukt verbinden dan niet. Komt dat voor, dan kan er een TURN-dienst bij in `peer`-opties in `public/app.js`.

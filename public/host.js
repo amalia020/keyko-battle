@@ -20,8 +20,15 @@ const randomInt = n => Math.floor(Math.random() * n);
 function createHost(code) {
   const room = {
     code, clients: new Set(), players: [null, null], spectators: 0, status: "waiting",
-    round: 1, text: "", countdownAt: null, winner: null, history: [], timer: null, lastText: null
+    round: 1, text: "", countdownAt: null, winner: null, history: [], timer: null, lastText: null,
+    // Met een scheidsrechter speelt de organisator niet mee: beide plekken
+    // zijn dan voor leerlingen, en alleen de scheidsrechter start de battle.
+    referee: false
   };
+
+  const canControl = client => room.referee
+    ? client.role === "referee"
+    : client.role === "player" && client.playerIndex === 0;
 
   const send = (client, type, data = {}) => { try { client.send({ type, ...data }); } catch { /* verbinding al weg */ } };
 
@@ -36,7 +43,8 @@ function createHost(code) {
     countdownIn: room.status === "countdown" ? Math.max(0, room.countdownAt - Date.now()) : null,
     winner: room.winner,
     history: room.history,
-    spectators: room.spectators
+    spectators: room.spectators,
+    referee: room.referee
   });
   const emitState = () => { const state = publicState(); for (const c of room.clients) send(c, "state", { room: state }); };
 
@@ -92,6 +100,14 @@ function createHost(code) {
 
     if (msg.type === "create") {
       if (client.role) return;
+      if (msg.referee) {
+        room.referee = true;
+        client.role = "referee";
+        room.clients.add(client);
+        send(client, "joined", { role: "referee", room: publicState() });
+        emitState();
+        return;
+      }
       client.role = "player"; client.playerIndex = 0;
       room.players[0] = { id: client.id, name: cleanName(msg.name, "Speler 1"), score: 0, position: 0, status: "waiting" };
       room.clients.add(client);
@@ -121,7 +137,7 @@ function createHost(code) {
     if (!room.clients.has(client)) return send(client, "error", { message: "Maak eerst verbinding met een battle." });
 
     if (msg.type === "start") {
-      if (client.role !== "player" || client.playerIndex !== 0) return send(client, "error", { message: "Alleen de organisator kan de battle starten." });
+      if (!canControl(client)) return send(client, "error", { message: "Alleen de organisator kan de battle starten." });
       if (!room.players[0] || !room.players[1]) return send(client, "error", { message: "Wacht tot beide spelers er zijn." });
       if (room.status !== "waiting") return;
       resetMatch();
@@ -142,7 +158,7 @@ function createHost(code) {
       return;
     }
 
-    if (msg.type === "rematch" && room.status === "finished" && client.role === "player" && client.playerIndex === 0) {
+    if (msg.type === "rematch" && room.status === "finished" && canControl(client)) {
       resetMatch();
       emitState();
     }

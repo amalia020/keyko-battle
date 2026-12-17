@@ -28,8 +28,13 @@
         <form id="createForm" class="card choice-card">
           <div class="symbol p1">⚡</div>
           <h2>Battle organiseren</h2>
-          <p>Maak een battle aan en deel de code met je tegenstander.</p>
-          <label>Jouw naam<input name="name" maxlength="20" placeholder="Speler 1" autocomplete="off" required></label>
+          <p>Maak een battle aan en deel de code.</p>
+          <div class="mode" role="radiogroup" aria-label="Jouw rol">
+            <label class="mode-opt"><input type="radio" name="mode" value="play" checked><span>Ik speel mee</span></label>
+            <label class="mode-opt"><input type="radio" name="mode" value="referee"><span>Ik leid, op de beamer</span></label>
+          </div>
+          <p class="mode-help" id="modeHelp">Jij bent speler 1. Je tegenstander doet mee met de code.</p>
+          <label id="createNameLabel">Jouw naam<input id="createName" name="name" maxlength="20" placeholder="Speler 1" autocomplete="off" required></label>
           <button class="primary" type="submit">Maak battle aan <span>→</span></button>
         </form>
         <form id="joinForm" class="card choice-card">
