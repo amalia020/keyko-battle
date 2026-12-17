@@ -8,8 +8,34 @@ let role = null, playerIndex = null, currentRoom = null, countdownTimer = null, 
 // De kamercode is het adres: PeerJS kent de organisator onder PREFIX + code.
 // ---------------------------------------------------------------------------
 const PREFIX = "keyko-battle-v1-";
-const CONNECT_TIMEOUT_MS = 12000;
+const CONNECT_TIMEOUT_MS = 15000;
 let peer = null, host = null, conn = null, busy = false;
+
+// Op een schoolnetwerk lukt een rechtstreekse verbinding vaak niet. Dan geeft
+// een TURN-server (Cloudflare, via /api/ice) het verkeer door. Lukt het
+// ophalen niet, dan proberen we het met alleen STUN: thuis werkt dat meestal.
+// De TURN-server die PeerJS zelf meelevert bestaat niet meer, die laten we weg.
+const STUN_ONLY = [{ urls: "stun:stun.l.google.com:19302" }];
+let relayAvailable = false;
+let iceConfig = null;
+function getIceConfig() {
+  if (!iceConfig) {
+    iceConfig = (async () => {
+      try {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 5000);
+        const res = await fetch("/api/ice", { signal: ctrl.signal, cache: "no-store" });
+        clearTimeout(t);
+        const data = await res.json();
+        if (res.ok && data.iceServers?.length) { relayAvailable = true; return { iceServers: data.iceServers }; }
+        console.warn("TURN niet beschikbaar:", data.error || res.status);
+      } catch (e) { console.warn("TURN niet beschikbaar:", e.message); }
+      return { iceServers: STUN_ONLY };
+    })();
+  }
+  return iceConfig;
+}
+getIceConfig(); // alvast ophalen terwijl iemand zijn naam typt
 
 const makeCode = () => {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -38,10 +64,11 @@ function fail(message) {
   peer = null; conn = null; host = null;
 }
 
-function createBattle(name, referee, attempt = 0) {
+async function createBattle(name, referee, attempt = 0) {
   setBusy(true, "Battle aanmaken…");
+  const config = await getIceConfig();
   const code = makeCode();
-  peer = new Peer(PREFIX + code);
+  peer = new Peer(PREFIX + code, { config });
   peer.on("open", () => {
     host = createHost(code);
     peer.on("connection", c => {
@@ -65,11 +92,23 @@ function createBattle(name, referee, attempt = 0) {
   });
 }
 
-function joinBattle(type, code, name) {
+async function joinBattle(type, code, name) {
   setBusy(true, type === "watch" ? "Verbinden om mee te kijken…" : "Verbinden met de battle…");
-  peer = new Peer();
-  const timeout = setTimeout(() => { if (!currentRoom) fail("Geen verbinding gekregen. Klopt de code, en staat de organisator nog op de pagina?"); }, CONNECT_TIMEOUT_MS);
+  const config = await getIceConfig();
+  peer = new Peer({ config });
+  let reachedBroker = false;
+  // Bestaat de code niet, dan zegt de koppelserver dat binnen een seconde
+  // (peer-unavailable). Blijft het daarna stil, dan is de battle wel gevonden
+  // maar komt de verbinding er niet door: dat is het netwerk.
+  const timeout = setTimeout(() => {
+    if (currentRoom) return;
+    if (!reachedBroker) return fail("Kan de koppelserver niet bereiken. Controleer de internetverbinding.");
+    fail(relayAvailable
+      ? "De battle is gevonden, maar de verbinding komt niet door. Probeer het nog eens, of vraag de organisator de pagina te verversen."
+      : "De battle is gevonden, maar dit netwerk blokkeert de verbinding tussen de computers. De TURN-server staat nog niet aan.");
+  }, CONNECT_TIMEOUT_MS);
   peer.on("open", () => {
+    reachedBroker = true;
     conn = peer.connect(PREFIX + code, { reliable: true });
     conn.on("open", () => send(type, { name, code }));
     conn.on("data", msg => { if (msg?.type === "joined") { clearTimeout(timeout); setBusy(false); } handle(msg); });

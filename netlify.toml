@@ -1,9 +1,14 @@
 # Typebattle is een statische site: geen bouwstap, Netlify publiceert public/.
-# De live verbinding loopt peer-to-peer (PeerJS/WebRTC) tussen de browsers,
-# dus er zijn ook geen functions nodig.
+# De live verbinding loopt peer-to-peer (PeerJS/WebRTC) tussen de browsers.
+# Eén function, /api/ice, haalt tijdelijke toegang tot de TURN-server van
+# Cloudflare op, voor netwerken waar browsers elkaar niet direct bereiken.
 [build]
   publish = "public"
   command = ""
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
 
 [[headers]]
   for = "/*"

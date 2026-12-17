@@ -5,6 +5,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { iceServers } from "./netlify/functions/ice.mjs";
 
 const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "public");
 const PORT = Number(process.env.PORT || 3000);
@@ -15,6 +16,14 @@ const types = {
 
 http.createServer((req, res) => {
   const url = new URL(req.url, "http://localhost");
+  // Dezelfde TURN-function als op Netlify. Zonder de twee CLOUDFLARE_-variabelen
+  // geeft hij 503 en valt de browser terug op alleen STUN.
+  if (url.pathname === "/api/ice") {
+    iceServers()
+      .then(({ status, body }) => { res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(body)); })
+      .catch(() => { res.writeHead(502).end("{}"); });
+    return;
+  }
   const file = url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname).replace(/^\/+/, "");
   const full = path.resolve(publicDir, file);
   if (!full.startsWith(publicDir + path.sep)) { res.writeHead(403).end("Forbidden"); return; }
