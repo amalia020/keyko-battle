@@ -154,9 +154,10 @@ function createHost(code) {
       ranking.sort((a, b) => a.place - b.place);
       room.history.push({ round: room.round, winnerId, reason });
     } else {
-      room.finishOrder.forEach((f, i) => {
+      // Alleen wie er nog is telt mee voor de plekken: valt iemand weg die al
+      // klaar was, dan schuift de rest een plek op.
+      room.finishOrder.filter(f => room.players.some(x => x.id === f.id)).forEach((f, i) => {
         const p = room.players.find(x => x.id === f.id);
-        if (!p) return;
         const points = n - i;
         p.score += points;
         if (i === 0) p.wins++;
@@ -165,7 +166,7 @@ function createHost(code) {
       room.players.filter(p => p.status !== "finished").forEach(p => {
         ranking.push({ id: p.id, place: null, points: 0, wpm: 0, out: p.status === "out", done: false });
       });
-      const first = room.finishOrder[0]?.id ?? null;
+      const first = ranking.find(r => r.place === 1)?.id ?? null;
       room.history.push({ round: room.round, winnerId: first, reason: first ? "klaar" : reason });
     }
 

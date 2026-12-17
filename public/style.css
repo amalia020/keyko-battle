@@ -206,7 +206,7 @@ button:disabled { opacity: .5; cursor: progress; transform: none !important }
 .standings-head { display: flex; justify-content: space-between; color: var(--ink-soft); margin-bottom: 6px }
 .standings-head small { font-size: 10px }
 .standings ol { list-style: none; margin: 0; padding: 0 }
-.standings .row { display: grid; grid-template-columns: 26px minmax(90px, 1.1fr) 2fr 130px 40px; align-items: center; gap: 12px; padding: 7px 4px; border-top: 1px solid var(--line) }
+.standings .row { display: grid; grid-template-columns: 26px minmax(90px, 1.1fr) 2fr 190px 44px; align-items: center; gap: 12px; padding: 7px 4px; border-top: 1px solid var(--line) }
 .standings .row:first-child { border-top: 0 }
 .standings .row.is-me { background: color-mix(in srgb, var(--c) 8%, white); border-radius: 8px }
 .standings .rank { font: 700 13px var(--font-mono); color: #8a938f; text-align: center }
@@ -214,7 +214,7 @@ button:disabled { opacity: .5; cursor: progress; transform: none !important }
 .standings .who i, .final-table .who i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--c); display: inline-block }
 .standings .bar { height: 7px; background: var(--surface-dim); border-radius: 9px; overflow: hidden }
 .standings .bar span { display: block; height: 100%; background: var(--c); border-radius: 9px; transition: width .12s }
-.standings .state { font: 500 11px var(--font-mono); color: var(--ink-soft); white-space: nowrap }
+.standings .state { font: 500 11px var(--font-mono); color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .standings .st-out .state { color: var(--terracotta) }
 .standings .st-out .bar span { opacity: .35 }
 .standings .st-finished .state { color: var(--primary) }
