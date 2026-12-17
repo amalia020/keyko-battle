@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#10172b"><title>Typebattle — live typwedstrijd</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="top"><div class="logo">⌨ <span>TYPE<span class="accent">BATTLE</span></span></div><div class="live-pill"><i></i> LIVE ARENA</div></header>
+    <section id="landing" class="panel landing">
+      <p class="eyebrow">DAAG ELKAAR UIT</p><h1>Wie typt het <em>snelst?</em></h1>
+      <p class="intro">Twee spelers. Dezelfde zin. Eén winnaar. Laat anderen live meekijken.</p>
+      <div class="choice-grid">
+        <form id="createForm" class="choice-card">
+          <div class="symbol red">⚡</div><h2>Battle organiseren</h2><p>Maak een kamer aan en nodig een tweede speler uit.</p>
+          <label>Jouw naam<input name="name" maxlength="20" placeholder="Speler 1" required></label>
+          <button class="primary" type="submit">Maak battle aan <span>→</span></button>
+        </form>
+        <form id="joinForm" class="choice-card">
+          <div class="symbol blue">↗</div><h2>Meespelen / kijken</h2><p>Vul de code in die de organisator deelt.</p>
+          <label>Jouw naam (alleen spelers)<input name="name" maxlength="20" placeholder="Je naam"></label>
+          <label>Toegangscode<input name="code" maxlength="6" placeholder="ABC123" class="code-input" required></label>
+          <div class="button-row"><button class="primary" type="submit" data-role="player">Speel mee</button><button class="secondary" type="button" id="watchBtn">Kijk mee</button></div>
+        </form>
+      </div>
+      <p class="footnote">De organisator deelt de spelerscode en kijkcode. In deze versie is dat dezelfde kamercode.</p>
+    </section>
+    <section id="arena" class="hidden">
+      <div class="arena-head"><div><p class="eyebrow" id="roleLabel">LIVE WEDSTRIJD</p><h1 id="arenaTitle">Wacht op spelers…</h1></div><button id="leaveBtn" class="secondary">Verlaten</button></div>
+      <div class="code-strip"><div><small>TOEGANGSCODE</small><strong id="roomCode">------</strong></div><button id="copyCode" class="secondary">Kopieer code</button><div class="share-help" id="shareHelp">Deel deze code met spelers en toeschouwers.</div></div>
+      <div class="scoreboard" id="scoreboard">
+        <article class="player-card red-card"><div class="player-top"><span class="dot red-dot"></span><span id="name0">Speler 1</span><b id="score0">0</b></div><div class="track"><div id="progress0" class="fill red-fill"></div><span id="opponentMarker0" class="opponent-marker blue-marker"></span></div><small id="status0">Wacht op speler…</small></article>
+        <div class="versus">VS</div>
+        <article class="player-card blue-card"><div class="player-top"><span class="dot blue-dot"></span><span id="name1">Speler 2</span><b id="score1">0</b></div><div class="track"><div id="progress1" class="fill blue-fill"></div><span id="opponentMarker1" class="opponent-marker red-marker"></span></div><small id="status1">Wacht op speler…</small></article>
+      </div>
+      <div class="game-panel">
+        <div class="round-line"><span id="roundLabel">RONDE 1</span><span id="gameStatus">WACHT OP SPELERS</span></div>
+        <div id="countdown" class="countdown hidden">3</div>
+        <div id="prompt" class="prompt">Zodra de battle start, verschijnt hier de zin.</div>
+        <div class="typing-hint" id="typingHint">De markeringen laten live zien hoe ver beide spelers zijn.</div>
+        <p id="feedback" class="feedback">De eerste speler die drie rondes wint, wint de wedstrijd.</p>
+        <div class="actions"><button id="startBtn" class="primary hidden">Start battle</button><button id="rematchBtn" class="primary hidden">Nieuwe wedstrijd</button></div>
+      </div>
+      <section class="history-panel"><h3>Rondeoverzicht</h3><div id="history" class="history-empty">Nog geen rondes gespeeld.</div></section>
+      <p class="spectator-note" id="spectatorNote"></p>
+    </section>
+    <div id="resultOverlay" class="result-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="resultTitle">
+      <div class="confetti" id="confetti"></div>
+      <div class="result-card">
+        <div class="result-icon" id="resultIcon">⚡</div>
+        <p class="eyebrow">RONDE-AFLOOP</p>
+        <h2 id="resultTitle">Goed gedaan!</h2>
+        <p id="resultMessage"></p>
+        <button id="resultClose" class="primary">Verder <span>→</span></button>
+      </div>
+    </div>
+    <div id="toast" class="toast hidden"></div>
+  </main>
+  <script src="/app.js"></script>
+</body></html>
