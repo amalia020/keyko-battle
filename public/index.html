@@ -23,7 +23,7 @@
     <section id="landing" class="landing">
       <p class="eyebrow">Daag elkaar uit</p>
       <h1>Wie typt het <em>snelst?</em></h1>
-      <p class="intro">Twee spelers, dezelfde zin, één winnaar. Eén typefout en de ronde is voor de ander.</p>
+      <p class="intro">Met z'n tweeën of met de hele groep. Iedereen dezelfde zin. Je mag drie typefouten maken, bij de vierde lig je eruit.</p>
       <div class="choice-grid">
         <form id="createForm" class="card choice-card">
           <div class="symbol p1">⚡</div>
@@ -61,30 +61,74 @@
         <div class="share-help" id="shareHelp"></div>
       </div>
 
-      <div class="scoreboard">
-        <article class="card player-card p1" id="card0">
-          <div class="player-top"><span class="dot"></span><span id="name0" class="player-name">Speler 1</span><b id="score0">0</b></div>
+      <!-- Wachtkamer: wie doet mee, hoe lang en hoe moeilijk. -->
+      <section class="card lobby" id="lobby">
+        <div class="lobby-head"><h3>Spelers <span id="playerCount" class="muted"></span></h3><span id="modeBadge" class="badge"></span></div>
+        <div id="playerChips" class="chips"></div>
+        <div class="settings">
+          <div class="setting">
+            <small>LENGTE</small>
+            <div class="seg" id="lengthSeg">
+              <button data-length="kort">Kort<span></span></button>
+              <button data-length="normaal">Normaal<span></span></button>
+              <button data-length="lang">Lang<span></span></button>
+            </div>
+          </div>
+          <div class="setting">
+            <small>NIVEAU</small>
+            <div class="seg" id="levelSeg">
+              <button data-level="makkelijk">Makkelijk<span>korte zinnen</span></button>
+              <button data-level="gemiddeld">Gemiddeld<span>langere zinnen</span></button>
+              <button data-level="moeilijk">Moeilijk<span>Hoofdletters, 1, 2, 3!</span></button>
+            </div>
+          </div>
+        </div>
+        <p id="lobbyFeedback" class="feedback" aria-live="polite"></p>
+        <div class="actions"><button id="startBtn" class="primary hidden">Start battle <span>→</span></button></div>
+      </section>
+
+      <!-- Duel: twee kaarten naast elkaar. -->
+      <div class="scoreboard hidden" id="duelBoard">
+        <article class="card player-card" id="card0">
+          <div class="player-top"><span class="dot"></span><span id="name0" class="player-name"></span><b id="score0">0</b></div>
           <div class="track"><div id="progress0" class="fill"></div></div>
-          <small id="status0">Wacht op speler…</small>
+          <small id="status0"></small>
         </article>
         <div class="versus">VS</div>
-        <article class="card player-card p2" id="card1">
-          <div class="player-top"><span class="dot"></span><span id="name1" class="player-name">Speler 2</span><b id="score1">0</b></div>
+        <article class="card player-card" id="card1">
+          <div class="player-top"><span class="dot"></span><span id="name1" class="player-name"></span><b id="score1">0</b></div>
           <div class="track"><div id="progress1" class="fill"></div></div>
-          <small id="status1">Wacht op speler…</small>
+          <small id="status1"></small>
         </article>
       </div>
 
-      <div class="card game-panel">
-        <div class="round-line"><span id="roundLabel">RONDE 1</span><span id="spectatorCount"></span><span id="gameStatus">WACHT OP SPELERS</span></div>
+      <!-- Groep: live stand, gesorteerd op punten. -->
+      <section class="card standings hidden" id="groupBoard">
+        <div class="standings-head"><small>STAND</small><small>PUNTEN</small></div>
+        <ol id="standingsList"></ol>
+      </section>
+
+      <div class="card game-panel hidden" id="gamePanel">
+        <div class="round-line"><span id="roundLabel">RONDE 1</span><span id="timer"></span><span id="gameStatus"></span></div>
         <div id="countdown" class="countdown hidden">3</div>
-        <div id="prompt" class="prompt is-empty">Zodra de battle start, verschijnt hier de zin.</div>
+        <div id="prompt" class="prompt is-empty"></div>
         <div class="typing-hint" id="typingHint"></div>
-        <p id="feedback" class="feedback" aria-live="polite">Wie het eerst drie rondes wint, wint de wedstrijd.</p>
-        <div class="actions"><button id="startBtn" class="primary hidden">Start battle <span>→</span></button><button id="rematchBtn" class="primary hidden">Nieuwe wedstrijd</button></div>
+        <div class="lives" id="lives" aria-live="polite"></div>
+        <p id="feedback" class="feedback" aria-live="polite"></p>
       </div>
 
-      <section class="card history-panel"><h3>Rondes</h3><div id="history"><div class="history-empty">Nog geen rondes gespeeld.</div></div></section>
+      <!-- Eindstand. -->
+      <section class="card final hidden" id="finalBoard">
+        <p class="eyebrow">EINDSTAND</p>
+        <h2 id="finalTitle"></h2>
+        <table class="final-table">
+          <thead><tr><th>#</th><th>Speler</th><th>Punten</th><th>Rondes gewonnen</th><th>Beste WPM</th><th>Gem. WPM</th><th>Fouten</th></tr></thead>
+          <tbody id="finalRows"></tbody>
+        </table>
+        <div class="actions"><button id="rematchBtn" class="primary hidden">Nieuwe battle</button></div>
+      </section>
+
+      <section class="card history-panel"><h3>Rondes <span id="spectatorCount" class="muted"></span></h3><div id="history"><div class="history-empty">Nog geen rondes gespeeld.</div></div></section>
       <p class="spectator-note" id="spectatorNote"></p>
     </section>
 
@@ -101,6 +145,9 @@
     <div id="toast" class="toast hidden" role="status"></div>
   </main>
   <script src="/vendor/peerjs.min.js"></script>
+  <script src="/zinnen-makkelijk.js"></script>
+  <script src="/zinnen-gemiddeld.js"></script>
+  <script src="/zinnen-moeilijk.js"></script>
   <script src="/host.js"></script>
   <script src="/app.js"></script>
 </body>

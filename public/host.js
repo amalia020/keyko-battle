@@ -1,96 +1,208 @@
-// De scheidsrechter. Dit was server.mjs; nu draait het in de browser van de
-// organisator. Spelers en toeschouwers sturen hun berichten hierheen (via
-// PeerJS), en alleen deze code bepaalt posities, rondes en de uitslag.
+// De scheidsrechter. Draait in de browser van de organisator; spelers en
+// toeschouwers sturen hun berichten hierheen (via PeerJS), en alleen deze code
+// bepaalt posities, rondes, punten en de uitslag.
 // Een client is een object { id, send(msg) }; de organisator zelf is ook een
 // client, alleen zonder netwerk ertussen.
+//
+// Twee spelvormen, gekozen op het moment van starten:
+//   duel  (2 spelers)    een typefout geeft de ronde aan de ander; wie het
+//                        eerst het doel aan gewonnen rondes haalt, wint.
+//   groep (3+ spelers)   een typefout en je ligt die ronde uit (0 punten);
+//                        wie klaar is krijgt punten naar plek. Na een vast
+//                        aantal rondes wint wie de meeste punten heeft.
 
-const WORDS = [
-  "de kat zit op de mat", "wij leren samen typen", "de zon schijnt vandaag",
-  "mijn fiets staat bij de deur", "ik typ deze zin heel precies",
-  "de kleine hond rent door het gras", "morgen gaan wij samen naar school",
-  "een goede typist blijft rustig oefenen", "de vogels zingen in de hoge bomen",
-  "vandaag maken we er een spannende wedstrijd van"
-];
+const MAX_PLAYERS = 12;
 const COUNTDOWN_MS = 3500;
-const ROUND_PAUSE_MS = 2200;
-const WIN_SCORE = 3;
+const ROUND_PAUSE_MS = 3500;
+const STATE_THROTTLE_MS = 80;
+// Een typefout is niet meteen fataal: je mag er MAX_TYPOS per ronde maken.
+// Na elke fout sta je PENALTY_MS stil om je plek terug te vinden. De fout
+// daarna (de vierde) betekent: eruit, of in een duel wint de ander.
+const MAX_TYPOS = 3;
+const PENALTY_MS = 1500;
 
+// Lengte van een battle. Duel: gewonnen rondes nodig. Groep: aantal rondes.
+const LENGTHS = {
+  kort:    { duel: 3, groep: 5 },
+  normaal: { duel: 5, groep: 8 },
+  lang:    { duel: 7, groep: 12 }
+};
+const LEVELS = ["makkelijk", "gemiddeld", "moeilijk"];
+
+const FALLBACK = ["de kat zit op de mat", "wij leren samen typen", "de zon schijnt vandaag"];
 const randomInt = n => Math.floor(Math.random() * n);
+const shuffle = list => { const a = [...list]; for (let i = a.length - 1; i > 0; i--) { const j = randomInt(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const sentencesFor = level => (window.ZINNEN?.[level]?.length ? window.ZINNEN[level] : FALLBACK);
 
 function createHost(code) {
   const room = {
-    code, clients: new Set(), players: [null, null], spectators: 0, status: "waiting",
-    round: 1, text: "", countdownAt: null, winner: null, history: [], timer: null, lastText: null,
-    // Met een scheidsrechter speelt de organisator niet mee: beide plekken
-    // zijn dan voor leerlingen, en alleen de scheidsrechter start de battle.
+    code, clients: new Set(), players: [], spectators: 0, status: "waiting",
+    settings: { length: "normaal", level: "gemiddeld" },
+    mode: null, target: 0,
+    round: 1, text: "", countdownAt: null, roundStartedAt: null, roundEndsAt: null,
+    finishOrder: [], roundResult: null, history: [], winnerId: null,
+    deck: [], timer: null, roundTimer: null, emitTimer: null,
+    // Met een scheidsrechter speelt de organisator niet mee.
     referee: false
   };
 
-  const canControl = client => room.referee
-    ? client.role === "referee"
-    : client.role === "player" && client.playerIndex === 0;
+  // Alleen de organisator (de browser waarin deze code draait) leidt de
+  // battle, of die nu meespeelt of scheidsrechter is.
+  const canControl = client => client.isLocal === true;
 
   const send = (client, type, data = {}) => { try { client.send({ type, ...data }); } catch { /* verbinding al weg */ } };
 
   // Een tijdstip zegt niets op een andere computer met een andere klok. Daarom
-  // gaat de resterende afteltijd mee; de ontvanger rekent zelf terug.
-  const publicState = () => ({
-    code: room.code,
-    status: room.status,
-    round: room.round,
-    scores: room.players.map(p => p ? { name: p.name, position: p.position, status: p.status, score: p.score } : null),
-    text: room.text,
-    countdownIn: room.status === "countdown" ? Math.max(0, room.countdownAt - Date.now()) : null,
-    winner: room.winner,
-    history: room.history,
-    spectators: room.spectators,
-    referee: room.referee
-  });
-  const emitState = () => { const state = publicState(); for (const c of room.clients) send(c, "state", { room: state }); };
+  // gaan resterende tijden mee; de ontvanger rekent zelf terug.
+  const publicState = () => {
+    const now = Date.now();
+    return {
+      code: room.code,
+      status: room.status,
+      mode: room.mode ?? (room.players.length > 2 ? "groep" : "duel"),
+      target: room.target || LENGTHS[room.settings.length][room.players.length > 2 ? "groep" : "duel"],
+      settings: room.settings,
+      round: room.round,
+      players: room.players.map(p => ({
+        id: p.id, name: p.name, color: p.color, score: p.score, wins: p.wins,
+        position: p.position, status: p.status, lastWpm: p.lastWpm, bestWpm: p.bestWpm,
+        avgWpm: p.finishes ? Math.round(p.wpmSum / p.finishes) : 0, typos: p.typos,
+        mistakes: p.mistakes, frozenFor: Math.max(0, p.frozenUntil - now)
+      })),
+      maxTypos: MAX_TYPOS,
+      penaltyMs: PENALTY_MS,
+      text: room.text,
+      countdownIn: room.status === "countdown" ? Math.max(0, room.countdownAt - now) : null,
+      timeLeft: room.status === "playing" && room.roundEndsAt ? Math.max(0, room.roundEndsAt - now) : null,
+      roundResult: room.roundResult,
+      winnerId: room.winnerId,
+      history: room.history,
+      spectators: room.spectators,
+      referee: room.referee,
+      maxPlayers: MAX_PLAYERS
+    };
+  };
 
-  function pickText() {
-    let text;
-    do { text = WORDS[randomInt(WORDS.length)]; } while (text === room.lastText && WORDS.length > 1);
-    room.lastText = text;
-    return text;
+  function emitState() {
+    clearTimeout(room.emitTimer); room.emitTimer = null;
+    const state = publicState();
+    for (const c of room.clients) send(c, "state", { room: state });
   }
+  // Tijdens het typen komen er veel toetsen binnen. Die bundelen we, zodat
+  // twaalf spelers samen niet honderden berichten per seconde veroorzaken.
+  function emitSoon() { if (!room.emitTimer) room.emitTimer = setTimeout(emitState, STATE_THROTTLE_MS); }
+
+  function nextText() {
+    if (!room.deck.length) room.deck = shuffle(sentencesFor(room.settings.level));
+    return room.deck.pop();
+  }
+
+  const freeColor = () => { const used = new Set(room.players.map(p => p.color)); for (let i = 0; i < MAX_PLAYERS; i++) if (!used.has(i)) return i; return 0; };
+  const newPlayer = (id, name) => ({ id, name, color: freeColor(), score: 0, wins: 0, position: 0, status: "waiting", lastWpm: 0, bestWpm: 0, wpmSum: 0, finishes: 0, typos: 0, mistakes: 0, frozenUntil: 0 });
 
   function startRound() {
     room.status = "countdown";
-    room.winner = null;
-    room.players.forEach(p => { if (p) { p.position = 0; p.status = "ready"; } });
-    room.text = pickText();
+    room.roundResult = null;
+    room.finishOrder = [];
+    room.players.forEach(p => { p.position = 0; p.status = "ready"; p.lastWpm = 0; p.mistakes = 0; p.frozenUntil = 0; });
+    room.text = nextText();
     room.countdownAt = Date.now() + COUNTDOWN_MS;
     emitState();
-    clearTimeout(room.timer);
+    clearTimeout(room.timer); clearTimeout(room.roundTimer);
     room.timer = setTimeout(() => {
       if (room.status !== "countdown") return;
       room.status = "playing";
-      room.players.forEach(p => { if (p) p.status = "typing"; });
+      room.roundStartedAt = Date.now();
+      // Ruim genoeg voor een beginner (ongeveer één teken per seconde), maar
+      // een speler die wegloopt houdt de rest niet eindeloos op.
+      const limit = Math.max(30000, room.text.length * 1300);
+      room.roundEndsAt = room.roundStartedAt + limit;
+      room.players.forEach(p => { p.status = "typing"; });
+      room.roundTimer = setTimeout(() => endRound("tijd"), limit);
       emitState();
     }, COUNTDOWN_MS);
   }
 
-  function finishRound(winnerIndex, reason) {
+  const wpmFor = ms => Math.round((room.text.length / 5) / (ms / 60000));
+
+  function recordFinish(p) {
+    const ms = Date.now() - room.roundStartedAt;
+    p.status = "finished";
+    p.lastWpm = wpmFor(ms);
+    p.bestWpm = Math.max(p.bestWpm, p.lastWpm);
+    p.wpmSum += p.lastWpm; p.finishes++;
+    room.finishOrder.push({ id: p.id, ms });
+  }
+
+  // Einde van een ronde. In een duel is er meteen een winnaar (wie klaar is,
+  // of wie geen fout maakte). In een groep tellen plekken: eerste krijgt
+  // evenveel punten als er spelers zijn, de volgende één minder, en wie een
+  // typefout maakte of niet op tijd klaar was krijgt niets.
+  function endRound(reason, winnerId = null) {
     if (room.status !== "playing") return;
+    clearTimeout(room.roundTimer);
     room.status = "round-over";
-    room.winner = winnerIndex;
-    room.history.push({ round: room.round, winner: winnerIndex, reason, text: room.text });
-    if (winnerIndex !== null && room.players[winnerIndex]) room.players[winnerIndex].score++;
-    room.players.forEach(p => { if (p) p.status = "finished"; });
+    const n = room.players.length;
+    const ranking = [];
+
+    if (room.mode === "duel") {
+      const winner = room.players.find(p => p.id === winnerId);
+      if (winner) { winner.score++; winner.wins++; }
+      room.players.forEach(p => {
+        ranking.push({ id: p.id, place: p.id === winnerId ? 1 : 2, points: p.id === winnerId ? 1 : 0, wpm: p.lastWpm, out: p.status === "out", done: p.status === "finished" });
+      });
+      ranking.sort((a, b) => a.place - b.place);
+      room.history.push({ round: room.round, winnerId, reason });
+    } else {
+      room.finishOrder.forEach((f, i) => {
+        const p = room.players.find(x => x.id === f.id);
+        if (!p) return;
+        const points = n - i;
+        p.score += points;
+        if (i === 0) p.wins++;
+        ranking.push({ id: p.id, place: i + 1, points, wpm: p.lastWpm, ms: f.ms, done: true });
+      });
+      room.players.filter(p => p.status !== "finished").forEach(p => {
+        ranking.push({ id: p.id, place: null, points: 0, wpm: 0, out: p.status === "out", done: false });
+      });
+      const first = room.finishOrder[0]?.id ?? null;
+      room.history.push({ round: room.round, winnerId: first, reason: first ? "klaar" : reason });
+    }
+
+    room.players.forEach(p => { if (p.status === "typing") p.status = "timeout"; });
+    room.roundResult = { round: room.round, reason, ranking };
     emitState();
+
     clearTimeout(room.timer);
     room.timer = setTimeout(() => {
       if (room.status !== "round-over") return;
-      if (room.players.some(p => p && p.score >= WIN_SCORE)) { room.status = "finished"; emitState(); }
+      const over = room.mode === "duel"
+        ? room.players.some(p => p.score >= room.target)
+        : room.round >= room.target;
+      if (over) finishMatch();
       else { room.round++; startRound(); }
     }, ROUND_PAUSE_MS);
   }
 
+  function finishMatch() {
+    room.status = "finished";
+    const ranked = standings();
+    room.winnerId = ranked[0]?.id ?? null;
+    emitState();
+  }
+
+  // Eindstand: punten, dan gewonnen rondes, dan beste snelheid.
+  const standings = () => [...room.players].sort((a, b) => b.score - a.score || b.wins - a.wins || b.bestWpm - a.bestWpm);
+
+  // Na elke toets of fout: is iedereen klaar of eruit? Dan is de ronde voorbij.
+  function checkGroupRoundEnd() {
+    if (!room.players.some(p => p.status === "typing")) endRound("iedereen klaar");
+  }
+
   function resetMatch() {
-    clearTimeout(room.timer);
-    room.players.forEach(p => { if (p) { p.score = 0; p.position = 0; p.status = "waiting"; } });
-    room.history = []; room.round = 1; room.winner = null; room.text = ""; room.status = "waiting";
+    clearTimeout(room.timer); clearTimeout(room.roundTimer);
+    room.players.forEach(p => Object.assign(p, { score: 0, wins: 0, position: 0, status: "waiting", lastWpm: 0, bestWpm: 0, wpmSum: 0, finishes: 0, typos: 0, mistakes: 0, frozenUntil: 0 }));
+    Object.assign(room, { history: [], round: 1, winnerId: null, text: "", status: "waiting", mode: null, target: 0, roundResult: null, finishOrder: [], deck: [] });
   }
 
   const cleanName = (name, fallback) => String(name || "").trim().slice(0, 20) || fallback;
@@ -100,18 +212,18 @@ function createHost(code) {
 
     if (msg.type === "create") {
       if (client.role) return;
+      client.isLocal = true;
+      room.clients.add(client);
       if (msg.referee) {
         room.referee = true;
         client.role = "referee";
-        room.clients.add(client);
         send(client, "joined", { role: "referee", room: publicState() });
-        emitState();
-        return;
+      } else {
+        const p = newPlayer(client.id, cleanName(msg.name, "Speler 1"));
+        room.players.push(p);
+        client.role = "player"; client.playerId = p.id;
+        send(client, "joined", { role: "player", playerId: p.id, room: publicState() });
       }
-      client.role = "player"; client.playerIndex = 0;
-      room.players[0] = { id: client.id, name: cleanName(msg.name, "Speler 1"), score: 0, position: 0, status: "waiting" };
-      room.clients.add(client);
-      send(client, "joined", { role: "player", index: 0, room: publicState() });
       emitState();
       return;
     }
@@ -119,12 +231,13 @@ function createHost(code) {
     if (msg.type === "join" || msg.type === "watch") {
       if (client.role) return;
       if (msg.type === "join") {
-        const index = room.players.findIndex(p => !p);
-        if (index < 0 || room.status !== "waiting") return send(client, "error", { message: "Deze battle heeft al twee spelers of is al begonnen. Je kunt wel meekijken." });
-        room.players[index] = { id: client.id, name: cleanName(msg.name, "Speler 2"), score: 0, position: 0, status: "waiting" };
-        client.role = "player"; client.playerIndex = index;
+        if (room.status !== "waiting") return send(client, "error", { message: "Deze battle is al begonnen. Je kunt wel meekijken." });
+        if (room.players.length >= MAX_PLAYERS) return send(client, "error", { message: `Deze battle zit vol (${MAX_PLAYERS} spelers). Je kunt wel meekijken.` });
+        const p = newPlayer(client.id, cleanName(msg.name, `Speler ${room.players.length + 1}`));
+        room.players.push(p);
+        client.role = "player"; client.playerId = p.id;
         room.clients.add(client);
-        send(client, "joined", { role: "player", index, room: publicState() });
+        send(client, "joined", { role: "player", playerId: p.id, room: publicState() });
       } else {
         client.role = "spectator"; room.spectators++;
         room.clients.add(client);
@@ -136,25 +249,52 @@ function createHost(code) {
 
     if (!room.clients.has(client)) return send(client, "error", { message: "Maak eerst verbinding met een battle." });
 
+    if (msg.type === "settings") {
+      if (!canControl(client) || room.status !== "waiting") return;
+      if (LENGTHS[msg.length]) room.settings.length = msg.length;
+      if (LEVELS.includes(msg.level) && msg.level !== room.settings.level) { room.settings.level = msg.level; room.deck = []; }
+      emitState();
+      return;
+    }
+
     if (msg.type === "start") {
       if (!canControl(client)) return send(client, "error", { message: "Alleen de organisator kan de battle starten." });
-      if (!room.players[0] || !room.players[1]) return send(client, "error", { message: "Wacht tot beide spelers er zijn." });
+      if (room.players.length < 2) return send(client, "error", { message: "Er zijn minstens twee spelers nodig." });
       if (room.status !== "waiting") return;
       resetMatch();
+      room.mode = room.players.length === 2 ? "duel" : "groep";
+      room.target = LENGTHS[room.settings.length][room.mode];
       startRound();
       return;
     }
 
     if (msg.type === "key") {
       if (client.role !== "player" || room.status !== "playing") return;
-      const player = room.players[client.playerIndex];
-      if (!player || player.status !== "typing") return;
+      const p = room.players.find(x => x.id === client.playerId);
+      if (!p || p.status !== "typing") return;
       const key = String(msg.key || "");
       if ([...key].length !== 1) return;
-      if (key !== room.text[player.position]) { finishRound(1 - client.playerIndex, "fout"); return; }
-      player.position++;
-      if (player.position >= room.text.length) finishRound(client.playerIndex, "klaar");
-      else emitState(); // elke goede toets, zodat iedereen live meekijkt
+      // Tijdens de time-out na een fout tellen toetsen niet mee, ook geen fouten.
+      if (Date.now() < p.frozenUntil) return;
+      if (key !== room.text[p.position]) {
+        p.typos++;
+        p.mistakes++;
+        if (p.mistakes <= MAX_TYPOS) {
+          p.frozenUntil = Date.now() + PENALTY_MS;
+          emitState();
+          return;
+        }
+        p.status = "out";
+        if (room.mode === "duel") endRound("fout", room.players.find(x => x.id !== p.id)?.id ?? null);
+        else { emitState(); checkGroupRoundEnd(); }
+        return;
+      }
+      p.position++;
+      if (p.position >= room.text.length) {
+        recordFinish(p);
+        if (room.mode === "duel") endRound("klaar", p.id);
+        else { emitState(); checkGroupRoundEnd(); }
+      } else emitSoon(); // elke goede toets, zodat iedereen live meekijkt
       return;
     }
 
@@ -167,16 +307,20 @@ function createHost(code) {
   function leave(client) {
     if (!room.clients.delete(client)) return;
     if (client.role === "spectator") room.spectators = Math.max(0, room.spectators - 1);
-    else if (client.playerIndex !== undefined && room.players[client.playerIndex]?.id === client.id) {
-      room.players[client.playerIndex] = null;
-      // Een wedstrijd met één speler kan niet verder: terug naar de wachtkamer.
-      if (room.status !== "finished") resetMatch();
+    else if (client.role === "player") {
+      const i = room.players.findIndex(p => p.id === client.playerId);
+      if (i >= 0) room.players.splice(i, 1);
+      const playing = ["countdown", "playing", "round-over"].includes(room.status);
+      // Een duel kan niet verder met één speler, een groep niet met minder dan twee.
+      if (playing && (room.mode === "duel" || room.players.length < 2)) resetMatch();
+      else if (room.status === "finished" && room.players.length < 2) resetMatch();
+      else if (room.status === "playing" && room.mode === "groep") { checkGroupRoundEnd(); }
     }
     emitState();
   }
 
   function close() {
-    clearTimeout(room.timer);
+    clearTimeout(room.timer); clearTimeout(room.roundTimer); clearTimeout(room.emitTimer);
     for (const c of room.clients) send(c, "closed", {});
     room.clients.clear();
   }

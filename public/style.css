@@ -101,8 +101,7 @@ button:disabled { opacity: .5; cursor: progress; transform: none !important }
 
 .scoreboard { display: grid; grid-template-columns: 1fr 54px 1fr; align-items: center; gap: 12px; margin: 22px 0 }
 .player-card { padding: 17px 18px; border-top: 4px solid var(--c) }
-.player-card.p1 { --c: var(--p1); --c-soft: var(--p1-soft) }
-.player-card.p2 { --c: var(--p2); --c-soft: var(--p2-soft) }
+.player-card { --c-soft: color-mix(in srgb, var(--c) 16%, white) }
 .player-card.is-me { box-shadow: 0 0 0 2px var(--c), 0 12px 32px -18px #1b1c1a40 }
 .player-card.is-me .player-name::after { content: "jij"; margin-left: 8px; font: 600 10px var(--font-mono); letter-spacing: 1px; color: var(--c); background: var(--c-soft); padding: 2px 7px; border-radius: 99px; vertical-align: 2px }
 .player-top { display: flex; align-items: center; gap: 9px; font: 700 16px var(--font-display) }
@@ -124,9 +123,11 @@ button:disabled { opacity: .5; cursor: progress; transform: none !important }
 .prompt .next { color: var(--ink); box-shadow: inset 0 -3px 0 var(--primary-bright) }
 .prompt .own-done { color: var(--primary); background: #00ced11a }
 .prompt .opponent-done { color: #b5b1a8; box-shadow: inset 0 -2px 0 #b3543f66 }
-.prompt .p1-done { color: var(--p1); background: var(--p1-soft) }
-.prompt .p2-done { color: var(--p2); background: var(--p2-soft) }
-.prompt .both-done { color: var(--ink); background: linear-gradient(180deg, var(--p1-soft) 50%, var(--p2-soft) 50%) }
+.prompt .c-done { color: var(--c); background: color-mix(in srgb, var(--c) 14%, white) }
+.prompt .both-done { color: var(--ink); background: #d5f3f3 }
+.prompt .lead-done { color: var(--primary); background: #00ced114 }
+.prompt .miss { color: #fff; background: var(--terracotta) }
+.prompt.is-out .pending { opacity: .5 }
 .typing-hint { color: var(--ink-soft); font-size: 13px }
 .feedback { color: var(--ink); font-size: 14px; min-height: 20px; font-weight: 600 }
 .actions { margin-top: 10px }
@@ -140,8 +141,7 @@ button:disabled { opacity: .5; cursor: progress; transform: none !important }
 .history-empty { font-size: 13px; color: var(--ink-soft) }
 .history-list { display: flex; flex-wrap: wrap; gap: 8px }
 .history-item { padding: 7px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 99px; font-size: 12px; color: var(--ink-soft) }
-.history-item.p1 b { color: var(--p1) }
-.history-item.p2 b { color: var(--p2) }
+.history-item b { color: var(--c) }
 .spectator-note { text-align: center; color: #8a938f; font-size: 12px; margin-top: 18px }
 
 /* Uitslag */
@@ -177,3 +177,80 @@ button:disabled { opacity: .5; cursor: progress; transform: none !important }
   .arena-head { align-items: flex-start }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important } }
+
+/* Wachtkamer */
+.lobby { padding: 22px 24px; margin-bottom: 20px }
+.lobby-head { display: flex; align-items: center; justify-content: space-between }
+.lobby h3, .history-panel h3 { margin: 0; font-size: 15px }
+.muted { color: #8a938f; font-weight: 500 }
+.badge { font: 600 11px var(--font-mono); letter-spacing: 1px; color: var(--primary); background: #d5f3f3; border-radius: 99px; padding: 5px 11px }
+.badge:empty { display: none }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 20px; min-height: 34px }
+.chip { display: inline-flex; align-items: center; gap: 7px; padding: 7px 13px; border-radius: 99px; background: color-mix(in srgb, var(--c) 12%, white); color: var(--ink); font-weight: 700; font-size: 14px; animation: pop .25s ease-out }
+.chip i { width: 9px; height: 9px; border-radius: 50%; background: var(--c) }
+.chip.is-me { box-shadow: 0 0 0 2px var(--c) }
+@keyframes pop { from { transform: scale(.7); opacity: 0 } }
+.settings { display: grid; grid-template-columns: 1fr 1fr; gap: 18px }
+.setting small { display: block; font-size: 10px; color: var(--ink-soft); margin-bottom: 7px }
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; background: var(--surface-dim); border-radius: 12px }
+.seg button { border: 0; background: transparent; border-radius: 9px; padding: 8px 6px; font: 700 13px var(--font-body); color: var(--ink-soft); cursor: pointer; line-height: 1.3 }
+.seg button span { display: block; font: 500 11px var(--font-body); color: #8a938f }
+.seg button.active { background: #fff; color: var(--primary); box-shadow: 0 1px 3px #1b1c1a22 }
+.seg button:disabled { cursor: default; opacity: 1 }
+.seg button:disabled:not(.active) { opacity: .55 }
+.lobby .feedback { margin: 18px 0 4px; text-align: center }
+.lobby .actions { text-align: center }
+
+/* Live stand (groep) */
+.standings { padding: 14px 18px; margin: 0 0 20px }
+.standings-head { display: flex; justify-content: space-between; color: var(--ink-soft); margin-bottom: 6px }
+.standings-head small { font-size: 10px }
+.standings ol { list-style: none; margin: 0; padding: 0 }
+.standings .row { display: grid; grid-template-columns: 26px minmax(90px, 1.1fr) 2fr 130px 40px; align-items: center; gap: 12px; padding: 7px 4px; border-top: 1px solid var(--line) }
+.standings .row:first-child { border-top: 0 }
+.standings .row.is-me { background: color-mix(in srgb, var(--c) 8%, white); border-radius: 8px }
+.standings .rank { font: 700 13px var(--font-mono); color: #8a938f; text-align: center }
+.standings .who { display: flex; align-items: center; gap: 8px; font-weight: 700; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.standings .who i, .final-table .who i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--c); display: inline-block }
+.standings .bar { height: 7px; background: var(--surface-dim); border-radius: 9px; overflow: hidden }
+.standings .bar span { display: block; height: 100%; background: var(--c); border-radius: 9px; transition: width .12s }
+.standings .state { font: 500 11px var(--font-mono); color: var(--ink-soft); white-space: nowrap }
+.standings .st-out .state { color: var(--terracotta) }
+.standings .st-out .bar span { opacity: .35 }
+.standings .st-finished .state { color: var(--primary) }
+.standings b { font: 700 17px var(--font-mono); text-align: right; color: var(--c) }
+.is-referee .standings .row { padding: 10px 4px; font-size: 18px }
+.is-referee .standings b { font-size: 24px }
+
+/* Timer */
+#timer { font-family: var(--font-mono) }
+#timer.urgent { color: var(--terracotta); font-weight: 700 }
+
+/* Eindstand */
+.final { padding: 26px 28px; text-align: center; margin-bottom: 20px }
+.final h2 { font-size: clamp(24px, 3.4vw, 34px); margin: 6px 0 20px }
+.final-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 15px }
+.final-table th { font: 600 10px var(--font-mono); letter-spacing: 1px; text-transform: uppercase; color: var(--ink-soft); padding: 8px 10px; border-bottom: 1px solid var(--line) }
+.final-table td { padding: 11px 10px; border-bottom: 1px solid var(--line) }
+.final-table tr.is-me td { background: color-mix(in srgb, var(--c) 9%, white) }
+.final-table .rank { font: 700 18px var(--font-mono); width: 44px; text-align: center }
+.final-table .who { font-weight: 700; display: flex; align-items: center; gap: 9px }
+.final-table b { font: 700 18px var(--font-mono); color: var(--c) }
+.final-table tbody tr:first-child td { font-size: 17px }
+.final .actions { margin-top: 22px }
+.result-card .mini-top { display: block; margin-top: 12px; font: 600 14px var(--font-mono); color: var(--ink); line-height: 1.8 }
+
+@media (max-width: 760px) {
+  .settings { grid-template-columns: 1fr }
+  .standings .row { grid-template-columns: 22px 1fr 60px 34px }
+  .standings .bar { display: none }
+  .final-table th:nth-child(n+5), .final-table td:nth-child(n+5) { display: none }
+}
+
+/* Fouten en time-out */
+.lives { margin-top: 10px; font: 600 12px var(--font-mono); color: var(--ink-soft); display: flex; gap: 6px; justify-content: center; align-items: center; min-height: 16px }
+.lives i { width: 11px; height: 11px; border-radius: 50%; background: #d5f3f3; border: 2px solid var(--primary); display: inline-block }
+.lives i.used { background: var(--terracotta); border-color: var(--terracotta) }
+.prompt.is-frozen { animation: frozen .5s ease-in-out infinite alternate }
+.prompt.is-frozen .next { box-shadow: inset 0 -3px 0 var(--terracotta); color: var(--terracotta) }
+@keyframes frozen { from { opacity: 1 } to { opacity: .45 } }

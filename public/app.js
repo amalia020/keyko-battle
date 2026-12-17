@@ -1,6 +1,7 @@
 const $ = id => document.getElementById(id);
-let role = null, playerIndex = null, currentRoom = null, countdownTimer = null, countdownKey = null,
-  resultTimer = null, feedbackTimer = null, localText = "", localPosition = 0, lastRound = null, lastResultKey = null;
+let role = null, myId = null, currentRoom = null, countdownTimer = null, countdownKey = null,
+  resultTimer = null, localText = "", localPosition = 0, localOut = false, localMistakes = 0, localFrozenUntil = 0, unfreezeTimer = null, lastRound = null, lastResultKey = null,
+  roundDeadline = null, timerTick = null;
 
 // ---------------------------------------------------------------------------
 // Verbinding. Er is geen server: de organisator is de scheidsrechter (host.js)
@@ -123,16 +124,21 @@ async function joinBattle(type, code, name) {
 }
 
 function netMessage(err) {
-  if (err.type === "browser-incompatible") return "Deze browser ondersteunt geen live verbindingen. Probeer Chrome, Edge of Firefox.";
+  if (err.type === "browser-incompatible") return "Deze browser ondersteunt geen live verbindingen. Probeer Chrome, Edge, Safari of Firefox.";
   if (err.type === "network" || err.type === "server-error" || err.type === "socket-error") return "Kan de koppelserver niet bereiken. Controleer de internetverbinding.";
   return "Er ging iets mis met de verbinding (" + (err.type || "onbekend") + ").";
 }
 
 function showGone() {
+  currentRoom = { ...currentRoom, status: "gone" };
+  clearInterval(timerTick);
   $("arenaTitle").textContent = "Verbinding verbroken";
+  $("gamePanel").classList.remove("hidden");
+  $("lobby").classList.add("hidden");
+  $("prompt").textContent = "";
   $("feedback").textContent = "De organisator heeft de battle verlaten of de verbinding is weggevallen.";
   $("gameStatus").textContent = "OFFLINE";
-  currentRoom = { ...currentRoom, status: "gone" };
+  $("timer").textContent = "";
   $("startBtn").classList.add("hidden");
   $("rematchBtn").classList.add("hidden");
 }
@@ -140,7 +146,7 @@ function showGone() {
 window.addEventListener("pagehide", () => { host?.close(); try { peer?.destroy(); } catch { /* niets */ } });
 
 // ---------------------------------------------------------------------------
-// Interface
+// Startscherm
 // ---------------------------------------------------------------------------
 function toast(message) { $("toast").textContent = message; $("toast").classList.remove("hidden"); clearTimeout(toast.t); toast.t = setTimeout(() => $("toast").classList.add("hidden"), 3200); }
 const codeFromForm = () => String(new FormData($("joinForm")).get("code") || "").trim().toUpperCase();
@@ -151,8 +157,8 @@ function syncMode() {
   $("createNameLabel").classList.toggle("hidden", referee);
   $("createName").required = !referee;
   $("modeHelp").textContent = referee
-    ? "Jij speelt niet mee. Twee leerlingen doen mee met de code; jij start de battle en iedereen kijkt mee op jouw scherm."
-    : "Jij bent speler 1. Je tegenstander doet mee met de code.";
+    ? "Jij speelt niet mee. Leerlingen doen mee met de code; jij start de battle en iedereen kijkt mee op jouw scherm."
+    : "Jij speelt zelf mee. Anderen doen mee met de code.";
 }
 document.querySelectorAll("#createForm input[name=mode]").forEach(r => r.addEventListener("change", syncMode));
 syncMode();
@@ -176,6 +182,14 @@ $("watchBtn").onclick = () => {
   if (code.length !== 6) return toast("Vul eerst een toegangscode van zes tekens in.");
   joinBattle("watch", code);
 };
+
+// Een gedeelde link (?code=ABC123) vult de code alvast in.
+const sharedCode = new URLSearchParams(location.search).get("code");
+if (sharedCode) { $("codeInput").value = sharedCode.toUpperCase().slice(0, 6); $("joinName").focus(); }
+
+// ---------------------------------------------------------------------------
+// Arena: knoppen
+// ---------------------------------------------------------------------------
 $("startBtn").onclick = () => send("start");
 $("rematchBtn").onclick = () => send("rematch");
 $("leaveBtn").onclick = () => {
@@ -188,19 +202,25 @@ $("copyCode").onclick = async () => {
   catch { toast("Code: " + currentRoom.code); }
 };
 $("resultClose").onclick = () => $("resultOverlay").classList.add("hidden");
-
-// Een gedeelde link (?code=ABC123) vult de code alvast in.
-const sharedCode = new URLSearchParams(location.search).get("code");
-if (sharedCode) { $("codeInput").value = sharedCode.toUpperCase().slice(0, 6); $("joinName").focus(); }
+$("lengthSeg").addEventListener("click", e => { const b = e.target.closest("button"); if (b && host) send("settings", { length: b.dataset.length }); });
+$("levelSeg").addEventListener("click", e => { const b = e.target.closest("button"); if (b && host) send("settings", { level: b.dataset.level }); });
 
 window.addEventListener("keydown", e => {
   if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey || role !== "player") return;
-  if (currentRoom?.status !== "playing") return;
+  if (currentRoom?.status !== "playing" || localOut) return;
+  if (me()?.status !== "typing") return;
   if (e.target && ["INPUT", "TEXTAREA"].includes(e.target.tagName)) return;
   e.preventDefault();
+  if (Date.now() < localFrozenUntil) return; // time-out na een fout: even niets
   if (e.key !== localText[localPosition]) {
-    $("feedback").textContent = "Typefout! De ronde wordt beslist…";
+    localMistakes++;
     send("key", { key: e.key });
+    if (localMistakes > (currentRoom.maxTypos ?? 3)) {
+      localOut = true;
+      $("feedback").textContent = currentRoom.mode === "duel" ? "Te veel typefouten! De ronde gaat naar je tegenstander." : "Te veel typefouten! Je ligt eruit deze ronde.";
+    } else freeze(currentRoom.penaltyMs ?? 1500);
+    renderPrompt();
+    renderLives();
     return;
   }
   localPosition++;
@@ -208,111 +228,189 @@ window.addEventListener("keydown", e => {
   renderPrompt();
 });
 
+// Na een fout sta je even stil. De zin knippert rood en je ziet hoeveel
+// fouten je nog mag maken; daarna ga je verder waar je was.
+function freeze(ms) {
+  localFrozenUntil = Date.now() + ms;
+  const left = (currentRoom.maxTypos ?? 3) - localMistakes;
+  $("feedback").textContent = `Typefout! Even op adem komen… ${left === 0 ? "Nog één fout en je ligt eruit." : `Je mag nog ${left} fout${left === 1 ? "" : "en"} maken.`}`;
+  $("prompt").classList.add("is-frozen");
+  clearTimeout(unfreezeTimer);
+  unfreezeTimer = setTimeout(() => {
+    $("prompt").classList.remove("is-frozen");
+    if (currentRoom?.status === "playing" && !localOut && me()?.status === "typing") $("feedback").textContent = "Ga verder waar je was!";
+  }, ms);
+}
+
+function renderLives() {
+  const max = currentRoom?.maxTypos ?? 3;
+  if (role !== "player" || !["countdown", "playing"].includes(currentRoom?.status)) { $("lives").textContent = ""; return; }
+  const used = Math.min(max, localMistakes);
+  $("lives").innerHTML = `Fouten: ${"<i class='used'></i>".repeat(used)}${"<i></i>".repeat(max - used)}`;
+}
+
+// ---------------------------------------------------------------------------
+// Berichten van de scheidsrechter
+// ---------------------------------------------------------------------------
 function handle(msg) {
   if (!msg || typeof msg !== "object") return;
   if (msg.type === "error") { setBusy(false); toast(msg.message); return; }
   if (msg.type === "closed") { showGone(); return; }
   if (msg.type === "joined") {
-    role = msg.role; playerIndex = msg.index ?? null; currentRoom = msg.room;
+    role = msg.role; myId = msg.playerId ?? null; currentRoom = msg.room;
     history.replaceState(null, "", location.pathname);
     $("landing").classList.add("hidden"); $("arena").classList.remove("hidden");
     document.body.classList.toggle("is-referee", role === "referee");
+    document.body.classList.toggle("is-host", !!host);
     $("roleLabel").textContent = { spectator: "JE KIJKT MEE", referee: "JIJ BENT SCHEIDSRECHTER" }[role] || (host ? "JIJ ORGANISEERT" : "JIJ SPEELT MEE");
     $("shareHelp").textContent = role === "referee"
-      ? "Twee leerlingen doen mee met deze code, de rest kan meekijken. Laat dit scherm open: deze browser is de scheidsrechter."
-      : host ? "Deel de link of code met je tegenstander en met wie wil kijken. Laat dit tabblad open: jouw browser is de scheidsrechter." : "Deel de code met wie wil meekijken.";
+      ? "Leerlingen doen mee met deze code, de rest kan meekijken. Laat dit scherm open: deze browser is de scheidsrechter."
+      : host ? "Deel de link of code met wie mee wil doen of kijken. Laat dit tabblad open: jouw browser is de scheidsrechter." : "Deel de code met wie wil meekijken.";
     $("spectatorNote").textContent = role === "spectator" ? "Je kijkt live mee. Je ziet de voortgang en de uitslag, maar je kunt niet typen."
-      : role === "referee" ? "Jij start de battle zodra beide spelers er zijn. Valt een speler weg, dan kan een ander zijn plek innemen."
+      : role === "referee" ? "Jij start de battle zodra iedereen er is. Wie wegvalt, valt uit de stand; de rest speelt door."
       : "Toeschouwers kijken mee met dezelfde toegangscode.";
     update(msg.room);
   }
   if (msg.type === "state") update(msg.room);
 }
 
+const COLORS = ["#00696b", "#b3543f", "#c9962e", "#679a54", "#2f6fb5", "#8a5cc2", "#d0577a", "#725a39", "#0aa6a9", "#bf6a4a", "#3c8d7f", "#6b7280"];
+const colorOf = p => COLORS[(p?.color ?? 0) % COLORS.length];
+const me = () => currentRoom?.players?.find(p => p.id === myId);
+const nameOf = id => currentRoom?.players?.find(p => p.id === id)?.name ?? "Iemand die wegging";
+const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const lengthLabel = (len, mode) => {
+  const t = { kort: { duel: 3, groep: 5 }, normaal: { duel: 5, groep: 8 }, lang: { duel: 7, groep: 12 } }[len][mode];
+  return mode === "duel" ? `eerste tot ${t}` : `${t} rondes`;
+};
+
 function update(room) {
   if (currentRoom?.status === "gone") return;
-  if (lastRound !== room.round) {
-    lastRound = room.round;
-    localPosition = 0;
-    localText = room.text || "";
-    $("resultOverlay").classList.add("hidden");
-    clearTimeout(resultTimer);
-    clearTimeout(feedbackTimer);
-    countdownKey = null;
-  }
-  // Terug in de wachtkamer (nieuwe wedstrijd, of een speler viel weg): alles
-  // wat per ronde onthouden wordt mag opnieuw, ook als het weer ronde 1 is.
   if (room.status === "waiting") { lastResultKey = null; countdownKey = null; lastRound = null; }
+  if (lastRound !== room.round || room.text !== localText) {
+    if (lastRound !== room.round) { $("resultOverlay").classList.add("hidden"); clearTimeout(resultTimer); countdownKey = null; }
+    lastRound = room.round;
+    localText = room.text || "";
+    localPosition = 0;
+    localOut = false;
+    localMistakes = 0;
+    localFrozenUntil = 0;
+    clearTimeout(unfreezeTimer);
+    $("prompt").classList.remove("is-frozen");
+  }
   currentRoom = room;
+  const waiting = room.status === "waiting";
+  const finished = room.status === "finished";
+  const duel = room.mode === "duel";
+
   $("roomCode").textContent = room.code;
-  $("name0").textContent = room.scores[0]?.name || "Wacht op speler 1";
-  $("name1").textContent = room.scores[1]?.name || "Wacht op speler 2";
-  $("score0").textContent = room.scores[0]?.score ?? "0";
-  $("score1").textContent = room.scores[1]?.score ?? "0";
+  $("spectatorCount").textContent = room.spectators ? `· ${room.spectators} kijk${room.spectators === 1 ? "t" : "en"} mee` : "";
+  $("arenaTitle").textContent = finished ? "Battle afgelopen"
+    : waiting ? (room.players.length >= 2 ? "Klaar voor de start" : "Wachten op spelers…")
+    : duel ? "Het duel is bezig!" : "De battle is bezig!";
+
+  // Welke blokken zichtbaar zijn hangt af van de fase en de spelvorm.
+  $("lobby").classList.toggle("hidden", !waiting);
+  $("gamePanel").classList.toggle("hidden", waiting || finished);
+  $("duelBoard").classList.toggle("hidden", waiting || finished || !duel);
+  $("groupBoard").classList.toggle("hidden", waiting || finished || duel);
+  $("finalBoard").classList.toggle("hidden", !finished);
+
+  if (waiting) renderLobby(room);
+  else if (finished) renderFinal(room);
+  else {
+    if (role === "player") localPosition = Math.max(localPosition, me()?.position || 0);
+    if (me()?.status === "out") localOut = true;
+    localMistakes = Math.max(localMistakes, me()?.mistakes || 0);
+    if (duel) renderDuel(room); else renderStandings(room);
+    renderGame(room);
+  }
+  renderHistory(room);
+}
+
+function renderLobby(room) {
+  const n = room.players.length;
+  const mode = n > 2 ? "groep" : "duel";
+  $("playerCount").textContent = `${n} / ${room.maxPlayers}`;
+  $("modeBadge").textContent = n < 2 ? "" : mode === "duel" ? "Duel" : `Groepsbattle`;
+  $("playerChips").innerHTML = n
+    ? room.players.map(p => `<span class="chip${p.id === myId ? " is-me" : ""}" style="--c:${colorOf(p)}"><i></i>${escapeHtml(p.name)}</span>`).join("")
+    : `<span class="muted">Nog niemand. Deel de code!</span>`;
+  for (const b of $("lengthSeg").children) {
+    b.classList.toggle("active", b.dataset.length === room.settings.length);
+    b.querySelector("span").textContent = lengthLabel(b.dataset.length, mode);
+    b.disabled = !host;
+  }
+  for (const b of $("levelSeg").children) { b.classList.toggle("active", b.dataset.level === room.settings.level); b.disabled = !host; }
+  $("startBtn").classList.toggle("hidden", !(host && n >= 2));
+  const rules = mode === "duel"
+    ? "Duel: je mag 3 typefouten per ronde maken, met elke keer een korte time-out. Bij de 4e wint de ander."
+    : "Groepsbattle: je mag 3 typefouten per ronde maken, met elke keer een korte time-out. Bij de 4e lig je eruit. Wie klaar is krijgt punten naar plek.";
+  $("lobbyFeedback").textContent = n < 2
+    ? "Er zijn minstens twee spelers nodig. Tot twaalf kan."
+    : host ? `${rules} Start zodra iedereen er is.` : `${rules} De organisator start de battle.`;
+}
+
+function statusText(p) {
+  if (!p) return "";
+  return ({ ready: "Klaar", typing: p.mistakes ? `Aan het typen… · ${p.mistakes} fout${p.mistakes === 1 ? "" : "en"}` : "Aan het typen…", finished: p.lastWpm ? `Klaar · ${p.lastWpm} WPM` : "Klaar", out: "Te veel fouten", timeout: "Tijd op", waiting: "Klaar om te starten" })[p.status] || "";
+}
+
+function renderDuel(room) {
+  room.players.slice(0, 2).forEach((p, i) => {
+    const total = Math.max(1, room.text?.length || 1);
+    const card = $(`card${i}`);
+    card.style.setProperty("--c", colorOf(p));
+    card.classList.toggle("is-me", p.id === myId);
+    $(`name${i}`).textContent = p.name;
+    $(`score${i}`).textContent = p.score;
+    $(`progress${i}`).style.width = `${100 * p.position / total}%`;
+    $(`status${i}`).textContent = statusText(p);
+  });
+}
+
+function renderStandings(room) {
   const total = Math.max(1, room.text?.length || 1);
-  const pct0 = 100 * (room.scores[0]?.position || 0) / total;
-  const pct1 = 100 * (room.scores[1]?.position || 0) / total;
-  $("progress0").style.width = `${pct0}%`;
-  $("progress1").style.width = `${pct1}%`;
-  $("status0").textContent = statusText(room.scores[0]);
-  $("status1").textContent = statusText(room.scores[1]);
-  $("card0").classList.toggle("is-me", role === "player" && playerIndex === 0);
-  $("card1").classList.toggle("is-me", role === "player" && playerIndex === 1);
-  $("spectatorCount").textContent = room.spectators ? `${room.spectators} kijk${room.spectators === 1 ? "t" : "en"} mee` : "";
-  $("arenaTitle").textContent = room.status === "finished" ? "Wedstrijd afgelopen" : room.status === "waiting" ? (room.scores.every(Boolean) ? "Klaar voor de start" : "Wachten op spelers…") : "De battle is bezig!";
-  $("roundLabel").textContent = `RONDE ${room.round}`;
-  $("gameStatus").textContent = ({ waiting: room.scores.every(Boolean) ? "KLAAR" : "WACHT OP SPELERS", countdown: "KLAARMAKEN", playing: "LIVE", "round-over": "RONDE AFGELOPEN", finished: "WEDSTRIJD AFGELOPEN" })[room.status] || "";
-  if (room.text !== localText) { localText = room.text || ""; localPosition = 0; }
-  // Je eigen positie volgt de scheidsrechter. Lokaal lopen we hooguit vooruit
-  // op toetsen die nog onderweg zijn, nooit achter.
-  if (role === "player") localPosition = Math.max(localPosition, room.scores[playerIndex]?.position || 0);
-  renderPrompt();
+  const sorted = [...room.players].sort((a, b) => b.score - a.score || b.position - a.position);
+  $("standingsList").innerHTML = sorted.map((p, i) => `
+    <li class="row${p.id === myId ? " is-me" : ""} st-${p.status}" style="--c:${colorOf(p)}">
+      <span class="rank">${i + 1}</span>
+      <span class="who"><i></i>${escapeHtml(p.name)}</span>
+      <span class="bar"><span style="width:${100 * p.position / total}%"></span></span>
+      <span class="state">${statusText(p)}</span>
+      <b>${p.score}</b>
+    </li>`).join("");
+}
 
-  // Wie de scheidsrechter draait (host) leidt de battle: als speler 1 of als scheidsrechter.
-  const canStart = !!host && room.status === "waiting" && room.scores.every(Boolean);
-  $("startBtn").classList.toggle("hidden", !canStart);
-  $("rematchBtn").classList.toggle("hidden", !(host && room.status === "finished"));
-  $("typingHint").textContent = role !== "player" ? "De gekleurde balken tonen live hoe ver beide spelers zijn." : "Typ gewoon op je toetsenbord, je hoeft nergens in te klikken.";
-
-  const matchPoint = room.status === "playing" && room.scores.some(p => p && p.score === 2);
+function renderGame(room) {
+  const duel = room.mode === "duel";
+  $("roundLabel").textContent = duel ? `RONDE ${room.round} · EERSTE TOT ${room.target}` : `RONDE ${room.round} / ${room.target}`;
+  const matchPoint = room.status === "playing" && (duel ? room.players.some(p => p.score === room.target - 1) : room.round === room.target);
+  $("gameStatus").textContent = matchPoint ? (duel ? "MATCHPOINT!" : "LAATSTE RONDE!")
+    : ({ countdown: "KLAARMAKEN", playing: "LIVE", "round-over": "RONDE VOORBIJ" })[room.status] || "";
   $("gameStatus").classList.toggle("match-point", matchPoint);
-  if (matchPoint) $("gameStatus").textContent = "MATCHPOINT!";
+  $("typingHint").textContent = role !== "player" ? "De balken tonen live hoe ver iedereen is." : "Typ gewoon op je toetsenbord, je hoeft nergens in te klikken.";
 
-  if (room.status === "round-over") {
-    const winner = room.winner === null ? "Niemand" : room.scores[room.winner]?.name;
-    const reason = room.history.at(-1)?.reason;
-    $("feedback").textContent = reason === "fout" ? `${winner} wint: de tegenstander maakte een typefout.` : `${winner} was als eerste klaar!`;
-    clearTimeout(feedbackTimer);
-    feedbackTimer = setTimeout(() => { if (currentRoom?.status === "round-over") $("feedback").textContent = ""; }, 2800);
-    const resultKey = `${room.round}-${room.winner}-${reason}`;
-    if (lastResultKey !== resultKey) {
-      lastResultKey = resultKey;
-      const meWon = role === "player" && playerIndex === room.winner;
-      let title, message, kind;
-      if (role !== "player") {
-        title = reason === "fout" ? "Typefout!" : "Ronde gewonnen!";
-        message = reason === "fout" ? `${winner} wint: de andere speler maakte een typefout.` : `${winner} was als eerste klaar en wint de ronde.`;
-        kind = "spectator";
-      } else if (meWon) {
-        title = reason === "fout" ? "Jij wint!" : "Jij was de snelste!";
-        message = reason === "fout" ? "Je tegenstander maakte een typefout. Deze ronde is voor jou!" : "Je typte de zin als eerste foutloos. Goed gedaan!";
-        kind = "win";
-      } else {
-        title = reason === "fout" ? "Helaas, typefout!" : "Je tegenstander was sneller!";
-        message = reason === "fout" ? "Je maakte een typefout. Daardoor wint je tegenstander deze ronde." : "Je tegenstander typte de zin als eerste foutloos.";
-        kind = "loss";
-      }
-      showResult(title, message, kind);
-    }
-  } else if (room.status === "finished") {
-    const winner = room.scores.find(p => p?.score >= 3);
-    $("feedback").textContent = winner ? `🏆 ${winner.name} wint de Typebattle!` : "De wedstrijd is afgelopen.";
-  } else if (matchPoint) $("feedback").textContent = "Matchpoint: de volgende gewonnen ronde kan de wedstrijd beslissen!";
-  else if (room.status === "waiting") $("feedback").textContent = room.scores.every(Boolean) ? (host ? "Beide spelers zijn er. Start de battle zodra je klaar bent." : "Beide spelers zijn er. De organisator start de battle.")
-      : room.referee ? `Wacht op spelers: ${room.scores.filter(Boolean).length} van de 2 is er.` : "Deel de code en wacht tot de tweede speler er is.";
-  else if (room.status === "countdown") $("feedback").textContent = `Ronde ${room.round} begint zo…`;
-  else $("feedback").textContent = role !== "player" ? "Live meekijken naar de strijd." : "Typ zo snel mogelijk en maak geen fouten. Wie het eerst drie rondes wint, wint.";
-  renderHistory(room.history);
+  // Tijd die nog over is in deze ronde.
+  clearInterval(timerTick);
+  if (room.status === "playing" && room.timeLeft != null) {
+    roundDeadline = Date.now() + room.timeLeft;
+    const tick = () => { const s = Math.max(0, Math.ceil((roundDeadline - Date.now()) / 1000)); $("timer").textContent = `⏱ ${s} s`; $("timer").classList.toggle("urgent", s <= 10); };
+    tick(); timerTick = setInterval(tick, 250);
+  } else $("timer").textContent = "";
+
+  const mine = me();
+  if (room.status === "countdown") $("feedback").textContent = `Ronde ${room.round} begint zo…`;
+  else if (room.status === "playing") {
+    if (role !== "player") $("feedback").textContent = "Live meekijken naar de strijd.";
+    else if (mine?.status === "out" || localOut) $("feedback").textContent = duel ? "Te veel typefouten! De ronde gaat naar je tegenstander." : "Te veel typefouten! Je ligt eruit deze ronde. Kijk hoe de rest het doet.";
+    else if (Date.now() < localFrozenUntil) { /* de time-outmelding blijft staan */ }
+    else if (mine?.status === "finished") $("feedback").textContent = `Klaar! ${mine.lastWpm} WPM. Wacht op de rest…`;
+    else $("feedback").textContent = matchPoint ? (duel ? "Matchpoint: deze ronde kan beslissend zijn!" : "Laatste ronde: alles of niets!") : "Typ zo snel mogelijk en maak geen fouten.";
+  } else if (room.status === "round-over") roundOver(room);
+
+  renderPrompt();
+  renderLives();
 
   if (room.status === "countdown") {
     $("resultOverlay").classList.add("hidden");
@@ -324,29 +422,94 @@ function update(room) {
   }
 }
 
-function statusText(p) { if (!p) return "Nog niet verbonden"; return ({ waiting: "Klaar om te starten", ready: "Klaar", typing: "Aan het typen…", finished: "Ronde voorbij" })[p.status] || p.status; }
+function roundOver(room) {
+  const res = room.roundResult;
+  if (!res) return;
+  const duel = room.mode === "duel";
+  const key = `${res.round}-${room.history.length}`;
+  const top = res.ranking.filter(r => r.done).slice(0, 3);
+  if (duel) {
+    const h = room.history.at(-1);
+    $("feedback").textContent = !h?.winnerId ? "Niemand was op tijd klaar." : h.reason === "fout" ? `${nameOf(h.winnerId)} wint: de tegenstander maakte te veel typefouten.` : `${nameOf(h.winnerId)} was als eerste klaar!`;
+  } else {
+    $("feedback").textContent = top.length ? `Ronde ${res.round}: ${top.map(r => `${r.place}. ${nameOf(r.id)}`).join(", ")}` : "Niemand haalde de finish deze ronde.";
+  }
+  if (lastResultKey === key) return;
+  lastResultKey = key;
+
+  let title, message, kind;
+  if (duel) {
+    const h = room.history.at(-1);
+    const winnerName = nameOf(h?.winnerId);
+    const myRow = res.ranking.find(r => r.id === myId);
+    if (role !== "player") {
+      title = !h?.winnerId ? "Tijd op!" : h.reason === "fout" ? "Te veel typefouten!" : "Ronde gewonnen!";
+      message = !h?.winnerId ? "Niemand was op tijd klaar." : h.reason === "fout" ? `${winnerName} wint: de andere speler maakte te veel typefouten.` : `${winnerName} was als eerste klaar en wint de ronde.`;
+      kind = "spectator";
+    } else if (h?.winnerId === myId) {
+      title = h.reason === "fout" ? "Jij wint!" : "Jij was de snelste!";
+      message = h.reason === "fout" ? "Je tegenstander maakte te veel typefouten. Deze ronde is voor jou!" : `Als eerste klaar, met ${myRow?.wpm ?? 0} WPM.`;
+      kind = "win";
+    } else {
+      title = !h?.winnerId ? "Tijd op!" : h.reason === "fout" ? "Te veel typefouten!" : "Je tegenstander was sneller!";
+      message = !h?.winnerId ? "Niemand was op tijd klaar." : h.reason === "fout" ? "Je maakte te veel typefouten. Daardoor wint je tegenstander deze ronde." : "Je tegenstander was als eerste klaar.";
+      kind = "loss";
+    }
+  } else {
+    const myRow = res.ranking.find(r => r.id === myId);
+    const list = top.map(r => `${r.place}. ${escapeHtml(nameOf(r.id))} (+${r.points})`).join("<br>");
+    if (role === "player" && myRow) {
+      if (myRow.done) {
+        title = myRow.place === 1 ? "Jij was de snelste!" : `Jij werd ${myRow.place}e!`;
+        message = `+${myRow.points} punten, ${myRow.wpm} WPM.`;
+        kind = myRow.place <= 3 ? "win" : "spectator";
+      } else {
+        title = myRow.out ? "Te veel typefouten!" : "Tijd op!";
+        message = "Deze ronde 0 punten. Volgende ronde nieuwe kansen!";
+        kind = "loss";
+      }
+    } else {
+      title = `Ronde ${res.round} voorbij`;
+      message = "";
+      kind = "spectator";
+    }
+    if (list) message += `<span class="mini-top">${list}</span>`;
+  }
+  showResult(title, message, kind);
+}
 
 function renderPrompt() {
+  const room = currentRoom;
   const text = localText || "";
-  const p0 = currentRoom?.scores?.[0]?.position || 0;
-  const p1 = currentRoom?.scores?.[1]?.position || 0;
-  if (!text) { $("prompt").textContent = "Zodra de battle start, verschijnt hier de zin."; $("prompt").classList.add("is-empty"); return; }
+  if (!text) { $("prompt").textContent = ""; $("prompt").classList.add("is-empty"); return; }
   $("prompt").classList.remove("is-empty");
+  const duel = room.mode === "duel";
+  const [a, b] = room.players;
+  const lead = Math.max(0, ...room.players.map(p => p.position || 0));
+  const mine = me();
+  const own = role === "player" ? Math.max(mine?.position || 0, localPosition) : 0;
+  const opp = role === "player" && duel ? (room.players.find(p => p.id !== myId)?.position || 0) : 0;
+  $("prompt").classList.toggle("is-out", role === "player" && localOut);
+
   const chars = [...text].map((c, i) => {
-    let cls = "pending";
+    let cls = "pending", style = "";
     if (role !== "player") {
-      if (i < p0 && i < p1) cls = "both-done";
-      else if (i < p0) cls = "p1-done";
-      else if (i < p1) cls = "p2-done";
-      else if (i === Math.max(p0, p1)) cls = "next";
+      if (duel) {
+        const pa = a?.position || 0, pb = b?.position || 0;
+        if (i < pa && i < pb) cls = "both-done";
+        else if (i < pa) { cls = "c-done"; style = `--c:${colorOf(a)}`; }
+        else if (i < pb) { cls = "c-done"; style = `--c:${colorOf(b)}`; }
+        else if (i === Math.max(pa, pb)) cls = "next";
+      } else {
+        if (i < lead) cls = "lead-done";
+        else if (i === lead) cls = "next";
+      }
     } else {
-      const own = playerIndex === 0 ? Math.max(p0, localPosition) : Math.max(p1, localPosition);
-      const opp = playerIndex === 0 ? p1 : p0;
       if (i < own) cls = "own-done";
-      else if (i === own) cls = "next";
+      else if (i === own) cls = localOut ? "miss" : "next";
       else if (i < opp) cls = "opponent-done";
     }
-    return `<span class="${cls}">${c === " " ? " " : escapeHtml(c)}</span>`;
+    return `<span class="${cls}"${style ? ` style="${style}"` : ""}>${c === " " ? " " : escapeHtml(c)}</span>`;
   });
   // Elk woord (met de spatie erachter) in één blok, zodat de zin alleen tussen
   // woorden afbreekt en nooit midden in een woord.
@@ -357,13 +520,52 @@ function renderPrompt() {
   $("prompt").innerHTML = words.map(w => `<span class="word">${w}</span>`).join("");
 }
 
-function showResult(title, message, kind) {
+function renderFinal(room) {
+  clearInterval(timerTick);
+  const ranked = [...room.players].sort((a, b) => b.score - a.score || b.wins - a.wins || b.bestWpm - a.bestWpm);
+  const winner = ranked[0];
+  const duel = room.mode === "duel";
+  $("finalTitle").textContent = winner ? `🏆 ${winner.name} wint${duel ? " het duel" : " de battle"}!` : "De battle is afgelopen.";
+  const medal = ["🥇", "🥈", "🥉"];
+  $("finalRows").innerHTML = ranked.map((p, i) => `
+    <tr class="${p.id === myId ? "is-me" : ""}" style="--c:${colorOf(p)}">
+      <td class="rank">${medal[i] ?? i + 1}</td>
+      <td class="who"><i></i>${escapeHtml(p.name)}</td>
+      <td><b>${p.score}</b></td>
+      <td>${p.wins}</td>
+      <td>${p.bestWpm || "-"}</td>
+      <td>${p.avgWpm || "-"}</td>
+      <td>${p.typos}</td>
+    </tr>`).join("");
+  document.querySelector(".final-table").classList.toggle("is-duel", duel);
+  $("rematchBtn").classList.toggle("hidden", !host);
+  const key = `final-${room.history.length}`;
+  if (lastResultKey !== key) {
+    lastResultKey = key;
+    const mine = ranked.findIndex(p => p.id === myId);
+    if (role === "player" && mine === 0) showResult("Jij wint!", `Gefeliciteerd, je staat bovenaan met ${winner.score} ${duel ? "gewonnen rondes" : "punten"}.`, "win");
+    else if (role === "player" && mine > 0) showResult(`Jij werd ${mine + 1}e`, `${winner.name} wint. Bekijk de eindstand hieronder.`, mine <= 2 ? "spectator" : "loss");
+    else if (winner) showResult(`${winner.name} wint!`, "Bekijk de eindstand hieronder.", "spectator");
+  }
+}
+
+function renderHistory(room) {
+  const list = room.history || [];
+  $("history").innerHTML = list.length
+    ? `<div class="history-list">${list.map(h => {
+        const p = room.players.find(x => x.id === h.winnerId);
+        return `<div class="history-item" style="--c:${p ? colorOf(p) : "#8a938f"}">Ronde ${h.round}: <b>${h.winnerId ? escapeHtml(nameOf(h.winnerId)) : "niemand"}</b></div>`;
+      }).join("")}</div>`
+    : "<div class='history-empty'>Nog geen rondes gespeeld.</div>";
+}
+
+function showResult(title, messageHtml, kind) {
   clearTimeout(resultTimer);
   const overlay = $("resultOverlay");
   overlay.classList.remove("result-win", "result-loss", "result-spectator");
   overlay.classList.add(`result-${kind}`);
   $("resultTitle").textContent = title;
-  $("resultMessage").textContent = message;
+  $("resultMessage").innerHTML = messageHtml;
   $("resultIcon").textContent = kind === "win" ? "🏆" : kind === "loss" ? "💥" : "⚡";
   overlay.classList.remove("hidden");
   const layer = $("confetti"); layer.innerHTML = "";
@@ -388,15 +590,7 @@ function showResult(title, message, kind) {
       }
     }
   }
-  resultTimer = setTimeout(() => overlay.classList.add("hidden"), 2800);
-}
-
-function escapeHtml(s) { return s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
-
-function renderHistory(list = []) {
-  $("history").innerHTML = list.length
-    ? `<div class="history-list">${list.map(h => `<div class="history-item p${(h.winner ?? -1) + 1}">Ronde ${h.round}: <b>${h.winner === null ? "Gelijk" : escapeHtml(currentRoom.scores[h.winner]?.name || "Winnaar")}</b></div>`).join("")}</div>`
-    : "<div class='history-empty'>Nog geen rondes gespeeld.</div>";
+  resultTimer = setTimeout(() => overlay.classList.add("hidden"), 3200);
 }
 
 function startCountdown(at, key) {
