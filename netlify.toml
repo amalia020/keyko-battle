@@ -1,0 +1,17 @@
+# Typebattle is een statische site: geen bouwstap, Netlify publiceert public/.
+# De live verbinding loopt peer-to-peer (PeerJS/WebRTC) tussen de browsers,
+# dus er zijn ook geen functions nodig.
+[build]
+  publish = "public"
+  command = ""
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+
+[[headers]]
+  for = "/img/*"
+  [headers.values]
+    Cache-Control = "public, max-age=604800"

@@ -1,61 +1,102 @@
 <!doctype html>
 <html lang="nl">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#10172b"><title>Typebattle — live typwedstrijd</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#fbf9f5">
+  <title>Typebattle | Keyko Academy</title>
+  <meta name="description" content="Daag een klasgenoot uit voor een live typwedstrijd. Twee spelers, dezelfde zin, één winnaar.">
+  <link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
+  <link rel="apple-touch-icon" href="/img/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400..800&family=JetBrains+Mono:wght@400..700&family=Plus+Jakarta+Sans:wght@600..800&display=swap">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <main class="shell">
-    <header class="top"><div class="logo">⌨ <span>TYPE<span class="accent">BATTLE</span></span></div><div class="live-pill"><i></i> LIVE ARENA</div></header>
-    <section id="landing" class="panel landing">
-      <p class="eyebrow">DAAG ELKAAR UIT</p><h1>Wie typt het <em>snelst?</em></h1>
-      <p class="intro">Twee spelers. Dezelfde zin. Eén winnaar. Laat anderen live meekijken.</p>
+    <header class="top">
+      <a href="/" class="brand"><img src="/img/keyko-academy.webp" alt="Keyko Academy" width="700" height="243"></a>
+      <div class="live-pill"><i></i> TYPEBATTLE</div>
+    </header>
+
+    <section id="landing" class="landing">
+      <p class="eyebrow">Daag elkaar uit</p>
+      <h1>Wie typt het <em>snelst?</em></h1>
+      <p class="intro">Twee spelers, dezelfde zin, één winnaar. Eén typefout en de ronde is voor de ander.</p>
       <div class="choice-grid">
-        <form id="createForm" class="choice-card">
-          <div class="symbol red">⚡</div><h2>Battle organiseren</h2><p>Maak een kamer aan en nodig een tweede speler uit.</p>
-          <label>Jouw naam<input name="name" maxlength="20" placeholder="Speler 1" required></label>
+        <form id="createForm" class="card choice-card">
+          <div class="symbol p1">⚡</div>
+          <h2>Battle organiseren</h2>
+          <p>Maak een battle aan en deel de code met je tegenstander.</p>
+          <label>Jouw naam<input name="name" maxlength="20" placeholder="Speler 1" autocomplete="off" required></label>
           <button class="primary" type="submit">Maak battle aan <span>→</span></button>
         </form>
-        <form id="joinForm" class="choice-card">
-          <div class="symbol blue">↗</div><h2>Meespelen / kijken</h2><p>Vul de code in die de organisator deelt.</p>
-          <label>Jouw naam (alleen spelers)<input name="name" maxlength="20" placeholder="Je naam"></label>
-          <label>Toegangscode<input name="code" maxlength="6" placeholder="ABC123" class="code-input" required></label>
-          <div class="button-row"><button class="primary" type="submit" data-role="player">Speel mee</button><button class="secondary" type="button" id="watchBtn">Kijk mee</button></div>
+        <form id="joinForm" class="card choice-card">
+          <div class="symbol p2">⌨</div>
+          <h2>Meedoen of kijken</h2>
+          <p>Vul de code in die je van de organisator kreeg.</p>
+          <label>Toegangscode<input id="codeInput" name="code" maxlength="6" placeholder="ABC123" class="code-input" autocomplete="off" required></label>
+          <label>Jouw naam <span class="optional">(niet nodig om te kijken)</span><input id="joinName" name="name" maxlength="20" placeholder="Speler 2" autocomplete="off"></label>
+          <div class="button-row"><button class="primary" type="submit">Speel mee</button><button class="secondary" type="button" id="watchBtn">Kijk mee</button></div>
         </form>
       </div>
-      <p class="footnote">De organisator deelt de spelerscode en kijkcode. In deze versie is dat dezelfde kamercode.</p>
+      <p class="connecting" id="connecting" aria-live="polite"></p>
     </section>
+
     <section id="arena" class="hidden">
-      <div class="arena-head"><div><p class="eyebrow" id="roleLabel">LIVE WEDSTRIJD</p><h1 id="arenaTitle">Wacht op spelers…</h1></div><button id="leaveBtn" class="secondary">Verlaten</button></div>
-      <div class="code-strip"><div><small>TOEGANGSCODE</small><strong id="roomCode">------</strong></div><button id="copyCode" class="secondary">Kopieer code</button><div class="share-help" id="shareHelp">Deel deze code met spelers en toeschouwers.</div></div>
-      <div class="scoreboard" id="scoreboard">
-        <article class="player-card red-card"><div class="player-top"><span class="dot red-dot"></span><span id="name0">Speler 1</span><b id="score0">0</b></div><div class="track"><div id="progress0" class="fill red-fill"></div><span id="opponentMarker0" class="opponent-marker blue-marker"></span></div><small id="status0">Wacht op speler…</small></article>
+      <div class="arena-head">
+        <div><p class="eyebrow" id="roleLabel">LIVE WEDSTRIJD</p><h1 id="arenaTitle">Wachten op spelers…</h1></div>
+        <button id="leaveBtn" class="secondary">Verlaten</button>
+      </div>
+
+      <div class="card code-strip">
+        <div><small>TOEGANGSCODE</small><strong id="roomCode">------</strong></div>
+        <button id="copyCode" class="secondary">Kopieer link</button>
+        <div class="share-help" id="shareHelp"></div>
+      </div>
+
+      <div class="scoreboard">
+        <article class="card player-card p1" id="card0">
+          <div class="player-top"><span class="dot"></span><span id="name0" class="player-name">Speler 1</span><b id="score0">0</b></div>
+          <div class="track"><div id="progress0" class="fill"></div></div>
+          <small id="status0">Wacht op speler…</small>
+        </article>
         <div class="versus">VS</div>
-        <article class="player-card blue-card"><div class="player-top"><span class="dot blue-dot"></span><span id="name1">Speler 2</span><b id="score1">0</b></div><div class="track"><div id="progress1" class="fill blue-fill"></div><span id="opponentMarker1" class="opponent-marker red-marker"></span></div><small id="status1">Wacht op speler…</small></article>
+        <article class="card player-card p2" id="card1">
+          <div class="player-top"><span class="dot"></span><span id="name1" class="player-name">Speler 2</span><b id="score1">0</b></div>
+          <div class="track"><div id="progress1" class="fill"></div></div>
+          <small id="status1">Wacht op speler…</small>
+        </article>
       </div>
-      <div class="game-panel">
-        <div class="round-line"><span id="roundLabel">RONDE 1</span><span id="gameStatus">WACHT OP SPELERS</span></div>
+
+      <div class="card game-panel">
+        <div class="round-line"><span id="roundLabel">RONDE 1</span><span id="spectatorCount"></span><span id="gameStatus">WACHT OP SPELERS</span></div>
         <div id="countdown" class="countdown hidden">3</div>
-        <div id="prompt" class="prompt">Zodra de battle start, verschijnt hier de zin.</div>
-        <div class="typing-hint" id="typingHint">De markeringen laten live zien hoe ver beide spelers zijn.</div>
-        <p id="feedback" class="feedback">De eerste speler die drie rondes wint, wint de wedstrijd.</p>
-        <div class="actions"><button id="startBtn" class="primary hidden">Start battle</button><button id="rematchBtn" class="primary hidden">Nieuwe wedstrijd</button></div>
+        <div id="prompt" class="prompt is-empty">Zodra de battle start, verschijnt hier de zin.</div>
+        <div class="typing-hint" id="typingHint"></div>
+        <p id="feedback" class="feedback" aria-live="polite">Wie het eerst drie rondes wint, wint de wedstrijd.</p>
+        <div class="actions"><button id="startBtn" class="primary hidden">Start battle <span>→</span></button><button id="rematchBtn" class="primary hidden">Nieuwe wedstrijd</button></div>
       </div>
-      <section class="history-panel"><h3>Rondeoverzicht</h3><div id="history" class="history-empty">Nog geen rondes gespeeld.</div></section>
+
+      <section class="card history-panel"><h3>Rondes</h3><div id="history"><div class="history-empty">Nog geen rondes gespeeld.</div></div></section>
       <p class="spectator-note" id="spectatorNote"></p>
     </section>
+
     <div id="resultOverlay" class="result-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="resultTitle">
       <div class="confetti" id="confetti"></div>
       <div class="result-card">
         <div class="result-icon" id="resultIcon">⚡</div>
-        <p class="eyebrow">RONDE-AFLOOP</p>
+        <p class="eyebrow">RONDE VOORBIJ</p>
         <h2 id="resultTitle">Goed gedaan!</h2>
         <p id="resultMessage"></p>
-        <button id="resultClose" class="primary">Verder <span>→</span></button>
+        <button id="resultClose" class="primary">Verder</button>
       </div>
     </div>
-    <div id="toast" class="toast hidden"></div>
+    <div id="toast" class="toast hidden" role="status"></div>
   </main>
+  <script src="/vendor/peerjs.min.js"></script>
+  <script src="/host.js"></script>
   <script src="/app.js"></script>
-</body></html>
+</body>
+</html>

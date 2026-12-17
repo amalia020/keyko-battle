@@ -1,230 +1,358 @@
 const $ = id => document.getElementById(id);
-let socket, role=null, playerIndex=null, currentRoom=null, countdownTimer=null, countdownKey=null, resultTimer=null, feedbackTimer=null, localText="", localPosition=0, lastRound=null;
-function connect() {
-  return new Promise((resolve,reject) => {
-    const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    socket = new WebSocket(`${proto}//${location.host}`);
-    socket.onopen=resolve; socket.onerror=()=>reject(new Error("Kan geen verbinding maken met de server."));
-    socket.onmessage=e=>handle(JSON.parse(e.data));
-    socket.onclose=()=>{ if(currentRoom) toast("Verbinding verbroken. Vernieuw de pagina om opnieuw te verbinden."); };
+let role = null, playerIndex = null, currentRoom = null, countdownTimer = null, countdownKey = null,
+  resultTimer = null, feedbackTimer = null, localText = "", localPosition = 0, lastRound = null, lastResultKey = null;
+
+// ---------------------------------------------------------------------------
+// Verbinding. Er is geen server: de organisator is de scheidsrechter (host.js)
+// en de anderen verbinden rechtstreeks met diens browser via PeerJS/WebRTC.
+// De kamercode is het adres: PeerJS kent de organisator onder PREFIX + code.
+// ---------------------------------------------------------------------------
+const PREFIX = "keyko-battle-v1-";
+const CONNECT_TIMEOUT_MS = 12000;
+let peer = null, host = null, conn = null, busy = false;
+
+const makeCode = () => {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(6));
+  return Array.from(bytes, b => alphabet[b % alphabet.length]).join("");
+};
+
+// Alles wat de interface verstuurt gaat hierdoor, of je nu organisator bent of niet.
+function send(type, data = {}) {
+  const msg = { type, ...data };
+  if (host) host.handle(localClient, msg);
+  else if (conn?.open) conn.send(msg);
+}
+const localClient = { id: "organisator", send: msg => queueMicrotask(() => handle(msg)) };
+
+function setBusy(on, label) {
+  busy = on;
+  document.querySelectorAll("#landing button").forEach(b => { b.disabled = on; });
+  $("connecting").textContent = on ? label : "";
+}
+
+function fail(message) {
+  setBusy(false);
+  toast(message);
+  try { peer?.destroy(); } catch { /* al dicht */ }
+  peer = null; conn = null; host = null;
+}
+
+function createBattle(name, attempt = 0) {
+  setBusy(true, "Battle aanmaken…");
+  const code = makeCode();
+  peer = new Peer(PREFIX + code);
+  peer.on("open", () => {
+    host = createHost(code);
+    peer.on("connection", c => {
+      const client = { id: c.connectionId, send: msg => { if (c.open) c.send(msg); } };
+      c.on("data", msg => host?.handle(client, msg));
+      c.on("close", () => host?.leave(client));
+      c.on("error", () => host?.leave(client));
+    });
+    setBusy(false);
+    send("create", { name });
+  });
+  peer.on("error", err => {
+    if (err.type === "unavailable-id" && attempt < 3) { peer.destroy(); createBattle(name, attempt + 1); return; }
+    if (currentRoom) { toast("Verbindingsprobleem: " + (err.message || err.type)); return; }
+    fail(netMessage(err));
+  });
+  peer.on("disconnected", () => {
+    // De koppelserver is alleen nodig om elkaar te vinden; bestaande
+    // verbindingen lopen door. Wel opnieuw aanmelden, anders kan niemand er meer bij.
+    if (host && !peer.destroyed) peer.reconnect();
   });
 }
-function send(type,data={}) { if(socket?.readyState===1) socket.send(JSON.stringify({type,...data})); }
-function toast(message){$("toast").textContent=message;$("toast").classList.remove("hidden");setTimeout(()=>$("toast").classList.add("hidden"),2800);}
-async function enter(type, data) {
-  try { await connect(); send(type,data); }
-  catch(e){toast(e.message);}
+
+function joinBattle(type, code, name) {
+  setBusy(true, type === "watch" ? "Verbinden om mee te kijken…" : "Verbinden met de battle…");
+  peer = new Peer();
+  const timeout = setTimeout(() => { if (!currentRoom) fail("Geen verbinding gekregen. Klopt de code, en staat de organisator nog op de pagina?"); }, CONNECT_TIMEOUT_MS);
+  peer.on("open", () => {
+    conn = peer.connect(PREFIX + code, { reliable: true });
+    conn.on("open", () => send(type, { name, code }));
+    conn.on("data", msg => { if (msg?.type === "joined") { clearTimeout(timeout); setBusy(false); } handle(msg); });
+    conn.on("close", () => { if (currentRoom) showGone(); });
+  });
+  peer.on("error", err => {
+    clearTimeout(timeout);
+    if (err.type === "peer-unavailable") return fail("Deze toegangscode bestaat niet (meer). Check de code bij de organisator.");
+    if (currentRoom) { if (err.type !== "network") showGone(); return; }
+    fail(netMessage(err));
+  });
 }
-$("createForm").addEventListener("submit",e=>{e.preventDefault();enter("create",{name:new FormData(e.currentTarget).get("name")});});
-$("joinForm").addEventListener("submit",e=>{e.preventDefault();const d=new FormData(e.currentTarget);enter("join",{name:d.get("name"),code:String(d.get("code")).toUpperCase()});});
-$("watchBtn").onclick=()=>{const code=String(new FormData($("joinForm")).get("code")||"").toUpperCase();if(!code)return toast("Vul eerst een toegangscode in.");enter("watch",{code});};
-$("startBtn").onclick=()=>send("start");
-$("rematchBtn").onclick=()=>send("rematch");
-$("leaveBtn").onclick=()=>location.reload();
-$("copyCode").onclick=async()=>{try{await navigator.clipboard.writeText(currentRoom.code);toast("Toegangscode gekopieerd.");}catch{toast("Code: "+currentRoom.code);}};
-window.addEventListener("keydown",e=>{
-  if(e.key.length!==1 || e.ctrlKey || e.metaKey || e.altKey || role!=="player")return;
-  if(currentRoom?.status!=="playing")return;
-  // Avoid typing into browser shortcuts or editable controls.
-  if(e.target && ["INPUT","TEXTAREA"].includes(e.target.tagName)) return;
+
+function netMessage(err) {
+  if (err.type === "browser-incompatible") return "Deze browser ondersteunt geen live verbindingen. Probeer Chrome, Edge of Firefox.";
+  if (err.type === "network" || err.type === "server-error" || err.type === "socket-error") return "Kan de koppelserver niet bereiken. Controleer de internetverbinding.";
+  return "Er ging iets mis met de verbinding (" + (err.type || "onbekend") + ").";
+}
+
+function showGone() {
+  $("arenaTitle").textContent = "Verbinding verbroken";
+  $("feedback").textContent = "De organisator heeft de battle verlaten of de verbinding is weggevallen.";
+  $("gameStatus").textContent = "OFFLINE";
+  currentRoom = { ...currentRoom, status: "gone" };
+  $("startBtn").classList.add("hidden");
+  $("rematchBtn").classList.add("hidden");
+}
+
+window.addEventListener("pagehide", () => { host?.close(); try { peer?.destroy(); } catch { /* niets */ } });
+
+// ---------------------------------------------------------------------------
+// Interface
+// ---------------------------------------------------------------------------
+function toast(message) { $("toast").textContent = message; $("toast").classList.remove("hidden"); clearTimeout(toast.t); toast.t = setTimeout(() => $("toast").classList.add("hidden"), 3200); }
+const codeFromForm = () => String(new FormData($("joinForm")).get("code") || "").trim().toUpperCase();
+
+$("createForm").addEventListener("submit", e => {
+  e.preventDefault(); if (busy) return;
+  createBattle(new FormData(e.currentTarget).get("name"));
+});
+$("joinForm").addEventListener("submit", e => {
+  e.preventDefault(); if (busy) return;
+  const code = codeFromForm();
+  if (code.length !== 6) return toast("Een toegangscode heeft zes tekens.");
+  const name = String(new FormData(e.currentTarget).get("name") || "").trim();
+  if (!name) { $("joinName").focus(); return toast("Vul je naam in om mee te spelen."); }
+  joinBattle("join", code, name);
+});
+$("watchBtn").onclick = () => {
+  if (busy) return;
+  const code = codeFromForm();
+  if (code.length !== 6) return toast("Vul eerst een toegangscode van zes tekens in.");
+  joinBattle("watch", code);
+};
+$("startBtn").onclick = () => send("start");
+$("rematchBtn").onclick = () => send("rematch");
+$("leaveBtn").onclick = () => {
+  if (host && currentRoom?.status !== "gone" && !confirm("Als jij weggaat, stopt de battle voor iedereen. Toch verlaten?")) return;
+  location.href = location.pathname;
+};
+$("copyCode").onclick = async () => {
+  const link = `${location.origin}${location.pathname}?code=${currentRoom.code}`;
+  try { await navigator.clipboard.writeText(link); toast("Uitnodigingslink gekopieerd."); }
+  catch { toast("Code: " + currentRoom.code); }
+};
+$("resultClose").onclick = () => $("resultOverlay").classList.add("hidden");
+
+// Een gedeelde link (?code=ABC123) vult de code alvast in.
+const sharedCode = new URLSearchParams(location.search).get("code");
+if (sharedCode) { $("codeInput").value = sharedCode.toUpperCase().slice(0, 6); $("joinName").focus(); }
+
+window.addEventListener("keydown", e => {
+  if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey || role !== "player") return;
+  if (currentRoom?.status !== "playing") return;
+  if (e.target && ["INPUT", "TEXTAREA"].includes(e.target.tagName)) return;
   e.preventDefault();
-  const expected=localText[localPosition];
-  if(e.key!==expected){
-    $("feedback").textContent="Typefout! De ronde wordt beslist…";
-    send("key",{key:e.key});
+  if (e.key !== localText[localPosition]) {
+    $("feedback").textContent = "Typefout! De ronde wordt beslist…";
+    send("key", { key: e.key });
     return;
   }
   localPosition++;
-  send("key",{key:e.key});
+  send("key", { key: e.key });
   renderPrompt();
 });
-$("resultClose").onclick=()=>$("resultOverlay").classList.add("hidden");
-function handle(msg){
-  if(msg.type==="error"){toast(msg.message);return;}
-  if(msg.type==="joined"){
-    role=msg.role;playerIndex=msg.index??null;currentRoom=msg.room;
-    $("landing").classList.add("hidden");$("arena").classList.remove("hidden");
-    $("roleLabel").textContent=role==="spectator"?"LIVE TOESCHOUWER":"LIVE WEDSTRIJD";
-    $("spectatorNote").textContent=role==="spectator"?"Je kijkt live mee. Je kunt de voortgang en uitslag volgen, maar niet typen.":"De toeschouwers kunnen meekijken via dezelfde toegangscode.";
+
+function handle(msg) {
+  if (!msg || typeof msg !== "object") return;
+  if (msg.type === "error") { setBusy(false); toast(msg.message); return; }
+  if (msg.type === "closed") { showGone(); return; }
+  if (msg.type === "joined") {
+    role = msg.role; playerIndex = msg.index ?? null; currentRoom = msg.room;
+    history.replaceState(null, "", location.pathname);
+    $("landing").classList.add("hidden"); $("arena").classList.remove("hidden");
+    $("roleLabel").textContent = role === "spectator" ? "JE KIJKT MEE" : host ? "JIJ ORGANISEERT" : "JIJ SPEELT MEE";
+    $("shareHelp").textContent = host ? "Deel de link of code met je tegenstander en met wie wil kijken. Laat dit tabblad open: jouw browser is de scheidsrechter." : "Deel de code met wie wil meekijken.";
+    $("spectatorNote").textContent = role === "spectator" ? "Je kijkt live mee. Je ziet de voortgang en de uitslag, maar je kunt niet typen." : "Toeschouwers kijken mee met dezelfde toegangscode.";
     update(msg.room);
   }
-  if(msg.type==="state")update(msg.room);
+  if (msg.type === "state") update(msg.room);
 }
-function update(room){
-  const newRound = lastRound !== room.round;
-  if(newRound){
-    lastRound=room.round;
-    localPosition=0;
-    localText=room.text||"";
+
+function update(room) {
+  if (currentRoom?.status === "gone") return;
+  if (lastRound !== room.round) {
+    lastRound = room.round;
+    localPosition = 0;
+    localText = room.text || "";
     $("resultOverlay").classList.add("hidden");
     clearTimeout(resultTimer);
     clearTimeout(feedbackTimer);
-    countdownKey=null;
+    countdownKey = null;
   }
-  currentRoom=room;
-  $("roomCode").textContent=room.code;
-  $("name0").textContent=room.scores[0]?.name||"Wacht op speler 1";
-  $("name1").textContent=room.scores[1]?.name||"Wacht op speler 2";
-  $("score0").textContent=room.scores[0]?.score??"0";
-  $("score1").textContent=room.scores[1]?.score??"0";
-  // Server om privacy/bandwidth te beperken alleen basis-score naar clients stuurt.
-  const total=Math.max(1,room.text?.length||1);
-  const pct0=100*(room.scores[0]?.position||0)/total;
-  const pct1=100*(room.scores[1]?.position||0)/total;
-  $("progress0").style.width=`${pct0}%`;
-  $("progress1").style.width=`${pct1}%`;
-  $("opponentMarker0").style.left=`${Math.min(100,Math.max(0,pct1))}%`;
-  $("opponentMarker1").style.left=`${Math.min(100,Math.max(0,pct0))}%`;
-  $("status0").textContent=statusText(room.scores[0]);
-  $("status1").textContent=statusText(room.scores[1]);
-  $("arenaTitle").textContent=room.status==="finished"?"Wedstrijd afgelopen":room.status==="waiting"?"Wachten op spelers…":"De battle is bezig!";
-  $("roundLabel").textContent=`RONDE ${room.round}`;
-  $("gameStatus").textContent=({waiting:"WACHT OP SPELERS",countdown:"KLAARMAKEN",playing:"LIVE", "round-over":"RONDE AFGELOPEN",finished:"WEDSTRIJD AFGELOPEN"})[room.status]||"";
-  if(room.text!==localText){localText=room.text||"";localPosition=0;}
+  // Terug in de wachtkamer (nieuwe wedstrijd, of een speler viel weg): alles
+  // wat per ronde onthouden wordt mag opnieuw, ook als het weer ronde 1 is.
+  if (room.status === "waiting") { lastResultKey = null; countdownKey = null; lastRound = null; }
+  currentRoom = room;
+  $("roomCode").textContent = room.code;
+  $("name0").textContent = room.scores[0]?.name || "Wacht op speler 1";
+  $("name1").textContent = room.scores[1]?.name || "Wacht op speler 2";
+  $("score0").textContent = room.scores[0]?.score ?? "0";
+  $("score1").textContent = room.scores[1]?.score ?? "0";
+  const total = Math.max(1, room.text?.length || 1);
+  const pct0 = 100 * (room.scores[0]?.position || 0) / total;
+  const pct1 = 100 * (room.scores[1]?.position || 0) / total;
+  $("progress0").style.width = `${pct0}%`;
+  $("progress1").style.width = `${pct1}%`;
+  $("status0").textContent = statusText(room.scores[0]);
+  $("status1").textContent = statusText(room.scores[1]);
+  $("card0").classList.toggle("is-me", role === "player" && playerIndex === 0);
+  $("card1").classList.toggle("is-me", role === "player" && playerIndex === 1);
+  $("spectatorCount").textContent = room.spectators ? `${room.spectators} kijk${room.spectators === 1 ? "t" : "en"} mee` : "";
+  $("arenaTitle").textContent = room.status === "finished" ? "Wedstrijd afgelopen" : room.status === "waiting" ? (room.scores.every(Boolean) ? "Klaar voor de start" : "Wachten op spelers…") : "De battle is bezig!";
+  $("roundLabel").textContent = `RONDE ${room.round}`;
+  $("gameStatus").textContent = ({ waiting: room.scores.every(Boolean) ? "KLAAR" : "WACHT OP SPELERS", countdown: "KLAARMAKEN", playing: "LIVE", "round-over": "RONDE AFGELOPEN", finished: "WEDSTRIJD AFGELOPEN" })[room.status] || "";
+  if (room.text !== localText) { localText = room.text || ""; localPosition = 0; }
+  // Je eigen positie volgt de scheidsrechter. Lokaal lopen we hooguit vooruit
+  // op toetsen die nog onderweg zijn, nooit achter.
+  if (role === "player") localPosition = Math.max(localPosition, room.scores[playerIndex]?.position || 0);
   renderPrompt();
-  const canStart=role==="player"&&playerIndex===0&&room.status==="waiting"&&room.scores.every(Boolean);
-  $("startBtn").classList.toggle("hidden",!canStart);
-  $("rematchBtn").classList.toggle("hidden",!(role==="player"&&playerIndex===0&&room.status==="finished"));
-  $("typingHint").textContent=role==="spectator"?"Je kijkt live mee: rood en blauw tonen de voortgang van beide spelers.":"Typ rechtstreeks op je toetsenbord. Rood en blauw tonen live de voortgang.";
-  if(room.status==="playing" && room.scores.some(p=>p && p.score===2)) {
-    $("gameStatus").textContent="MATCH POINT!";
-    $("gameStatus").classList.add("match-point");
-    $("feedback").textContent="MATCH POINT — de volgende gewonnen ronde kan de wedstrijd beslissen!";
-  } else {
-    $("gameStatus").classList.remove("match-point");
-  }
-  if(room.status==="round-over"){
-    const winner=room.winner===null?"Geen winnaar":room.scores[room.winner]?.name;
-    const reason=room.history.at(-1)?.reason;
-    $("feedback").textContent=reason==="fout"?`${winner} wint: de tegenstander maakte een typefout.`:`${winner} was als eerste klaar!`;
+
+  const canStart = role === "player" && playerIndex === 0 && room.status === "waiting" && room.scores.every(Boolean);
+  $("startBtn").classList.toggle("hidden", !canStart);
+  $("rematchBtn").classList.toggle("hidden", !(role === "player" && playerIndex === 0 && room.status === "finished"));
+  $("typingHint").textContent = role === "spectator" ? "De gekleurde balken tonen live hoe ver beide spelers zijn." : "Typ gewoon op je toetsenbord, je hoeft nergens in te klikken.";
+
+  const matchPoint = room.status === "playing" && room.scores.some(p => p && p.score === 2);
+  $("gameStatus").classList.toggle("match-point", matchPoint);
+  if (matchPoint) $("gameStatus").textContent = "MATCHPOINT!";
+
+  if (room.status === "round-over") {
+    const winner = room.winner === null ? "Niemand" : room.scores[room.winner]?.name;
+    const reason = room.history.at(-1)?.reason;
+    $("feedback").textContent = reason === "fout" ? `${winner} wint: de tegenstander maakte een typefout.` : `${winner} was als eerste klaar!`;
     clearTimeout(feedbackTimer);
-    feedbackTimer=setTimeout(()=>{ if(currentRoom?.status==="round-over") $("feedback").textContent=""; },2800);
-    const resultKey=`${room.round}-${room.winner}-${reason}`;
-    if(window.lastResultKey!==resultKey){
-      window.lastResultKey=resultKey;
-      const meWon=role==="player" && playerIndex===room.winner;
-      const winnerName=room.winner===null?"Niemand":room.scores[room.winner]?.name||"De winnaar";
-      let title, message, resultKind;
-      if(role==="spectator"){
-        title=reason==="fout"?"Typefout!":"Ronde gewonnen!";
-        message=reason==="fout"?`${winnerName} wint: de andere speler maakte een typefout.`:`${winnerName} was als eerste klaar en wint de ronde.`;
-        resultKind="spectator";
-      } else if(meWon){
-        title=reason==="fout"?"Jij wint!":"Jij was de snelste!";
-        message=reason==="fout"?"Je tegenstander maakte een typefout. Jij wint deze ronde!":"Je typte de zin als eerste foutloos. Goed gedaan!";
-        resultKind="win";
+    feedbackTimer = setTimeout(() => { if (currentRoom?.status === "round-over") $("feedback").textContent = ""; }, 2800);
+    const resultKey = `${room.round}-${room.winner}-${reason}`;
+    if (lastResultKey !== resultKey) {
+      lastResultKey = resultKey;
+      const meWon = role === "player" && playerIndex === room.winner;
+      let title, message, kind;
+      if (role === "spectator") {
+        title = reason === "fout" ? "Typefout!" : "Ronde gewonnen!";
+        message = reason === "fout" ? `${winner} wint: de andere speler maakte een typefout.` : `${winner} was als eerste klaar en wint de ronde.`;
+        kind = "spectator";
+      } else if (meWon) {
+        title = reason === "fout" ? "Jij wint!" : "Jij was de snelste!";
+        message = reason === "fout" ? "Je tegenstander maakte een typefout. Deze ronde is voor jou!" : "Je typte de zin als eerste foutloos. Goed gedaan!";
+        kind = "win";
       } else {
-        title=reason==="fout"?"Helaas, typefout!":"Je tegenstander was sneller!";
-        message=reason==="fout"?"Je maakte een typefout. Daardoor wint je tegenstander deze ronde.":"Je tegenstander typte de zin als eerste foutloos.";
-        resultKind="loss";
+        title = reason === "fout" ? "Helaas, typefout!" : "Je tegenstander was sneller!";
+        message = reason === "fout" ? "Je maakte een typefout. Daardoor wint je tegenstander deze ronde." : "Je tegenstander typte de zin als eerste foutloos.";
+        kind = "loss";
       }
-      showResult(title,message,resultKind);
+      showResult(title, message, kind);
     }
-  } else if(room.status==="finished"){
-    const winner=room.scores.find(p=>p?.score>=3);
-    $("feedback").textContent=winner?`🏆 ${winner.name} wint de Typebattle!`:"De wedstrijd is afgelopen.";
-  } else if(room.status==="playing" && room.scores.some(p=>p && p.score===2)) $("feedback").textContent="MATCH POINT — de volgende gewonnen ronde kan de wedstrijd beslissen!";
-  else if(room.status==="waiting") $("feedback").textContent=room.scores.every(Boolean)?"Beide spelers zijn er. Speler 1 kan de battle starten.":"Deel de code en wacht tot de tweede speler aansluit.";
-  else if(room.status==="countdown") $("feedback").textContent="Op je plaatsen…";
-  else $("feedback").textContent=role==="spectator"?"Live meekijken naar de strijd.":"Typ zo snel mogelijk en maak geen fouten.";
+  } else if (room.status === "finished") {
+    const winner = room.scores.find(p => p?.score >= 3);
+    $("feedback").textContent = winner ? `🏆 ${winner.name} wint de Typebattle!` : "De wedstrijd is afgelopen.";
+  } else if (matchPoint) $("feedback").textContent = "Matchpoint: de volgende gewonnen ronde kan de wedstrijd beslissen!";
+  else if (room.status === "waiting") $("feedback").textContent = room.scores.every(Boolean) ? (playerIndex === 0 && role === "player" ? "Beide spelers zijn er. Start de battle zodra je klaar bent." : "Beide spelers zijn er. De organisator start de battle.") : "Deel de code en wacht tot de tweede speler er is.";
+  else if (room.status === "countdown") $("feedback").textContent = `Ronde ${room.round} begint zo…`;
+  else $("feedback").textContent = role === "spectator" ? "Live meekijken naar de strijd." : "Typ zo snel mogelijk en maak geen fouten. Wie het eerst drie rondes wint, wint.";
   renderHistory(room.history);
-  if(room.status==="countdown") {
+
+  if (room.status === "countdown") {
     $("resultOverlay").classList.add("hidden");
-    $("feedback").textContent=`Ronde ${room.round} begint zo…`;
-    const key=`${room.round}-${room.countdownAt}`;
-    if(countdownKey!==key){
-      countdownKey=key;
-      startCountdown(room.countdownAt,key);
-    }
+    const key = `${room.round}-countdown`;
+    if (countdownKey !== key) { countdownKey = key; startCountdown(Date.now() + (room.countdownIn ?? 3500), key); }
   } else {
     $("countdown").classList.add("hidden");
-    if(room.status==="playing") countdownKey=null;
+    if (room.status === "playing") countdownKey = null;
   }
 }
-function statusText(p){if(!p)return"Nog niet verbonden";return({waiting:"Klaar om te starten",ready:"Klaar",typing:"Aan het typen…",finished:"Gefinisht"})[p.status]||p.status;}
-function renderPrompt(){
-  const text=localText||"";
-  const p0=currentRoom?.scores?.[0]?.position||0;
-  const p1=currentRoom?.scores?.[1]?.position||0;
 
-  $("prompt").innerHTML=[...text].map((c,i)=>{
-    let cls="pending";
+function statusText(p) { if (!p) return "Nog niet verbonden"; return ({ waiting: "Klaar om te starten", ready: "Klaar", typing: "Aan het typen…", finished: "Ronde voorbij" })[p.status] || p.status; }
 
-    if(role==="spectator"){
-      // Toeschouwers zien beide spelers even duidelijk.
-      if(i<p0 && i<p1) cls="both-done";
-      else if(i<p0) cls="red-done";
-      else if(i<p1) cls="blue-done";
-      else if(i===Math.max(p0,p1)) cls="next";
+function renderPrompt() {
+  const text = localText || "";
+  const p0 = currentRoom?.scores?.[0]?.position || 0;
+  const p1 = currentRoom?.scores?.[1]?.position || 0;
+  if (!text) { $("prompt").textContent = "Zodra de battle start, verschijnt hier de zin."; $("prompt").classList.add("is-empty"); return; }
+  $("prompt").classList.remove("is-empty");
+  const chars = [...text].map((c, i) => {
+    let cls = "pending";
+    if (role === "spectator") {
+      if (i < p0 && i < p1) cls = "both-done";
+      else if (i < p0) cls = "p1-done";
+      else if (i < p1) cls = "p2-done";
+      else if (i === Math.max(p0, p1)) cls = "next";
     } else {
-      // Voor spelers staat de eigen voortgang centraal.
-      const ownPosition=playerIndex===0?p0:p1;
-      const opponentPosition=playerIndex===0?p1:p0;
-      if(i<ownPosition && i<opponentPosition) cls="both-done";
-      else if(i<ownPosition) cls="own-done";
-      else if(i<opponentPosition) cls="opponent-done";
-      else if(i===Math.max(ownPosition,opponentPosition)) cls="next";
+      const own = playerIndex === 0 ? Math.max(p0, localPosition) : Math.max(p1, localPosition);
+      const opp = playerIndex === 0 ? p1 : p0;
+      if (i < own) cls = "own-done";
+      else if (i === own) cls = "next";
+      else if (i < opp) cls = "opponent-done";
     }
-
-    return `<span class="${cls}">${c===" "?" ":escapeHtml(c)}</span>`;
-  }).join("");
+    return `<span class="${cls}">${c === " " ? " " : escapeHtml(c)}</span>`;
+  });
+  // Elk woord (met de spatie erachter) in één blok, zodat de zin alleen tussen
+  // woorden afbreekt en nooit midden in een woord.
+  const words = [];
+  let word = "";
+  [...text].forEach((c, i) => { word += chars[i]; if (c === " ") { words.push(word); word = ""; } });
+  if (word) words.push(word);
+  $("prompt").innerHTML = words.map(w => `<span class="word">${w}</span>`).join("");
 }
-function showResult(title,message,kind){
+
+function showResult(title, message, kind) {
   clearTimeout(resultTimer);
-  const overlay=$("resultOverlay");
-  overlay.classList.remove("result-win","result-loss","result-spectator");
+  const overlay = $("resultOverlay");
+  overlay.classList.remove("result-win", "result-loss", "result-spectator");
   overlay.classList.add(`result-${kind}`);
-  $("resultTitle").textContent=title;
-  $("resultMessage").textContent=message;
-  $("resultIcon").textContent=kind==="win"?"🏆":kind==="loss"?"💥":"⚡";
+  $("resultTitle").textContent = title;
+  $("resultMessage").textContent = message;
+  $("resultIcon").textContent = kind === "win" ? "🏆" : kind === "loss" ? "💥" : "⚡";
   overlay.classList.remove("hidden");
-  const layer=$("confetti");layer.innerHTML="";
-  if(kind==="win" || kind==="spectator"){
-    for(let i=0;i<90;i++){
-      const piece=document.createElement("i");
-      piece.style.left=`${Math.random()*100}%`;
-      piece.style.animationDelay=`${Math.random()*.7}s`;
-      piece.style.setProperty("--drift",`${Math.random()*240-120}px`);
-      piece.style.background=["#57dfad","#6c9cff","#ff667d","#ffd76b","#ffffff"][i%5];
-      layer.appendChild(piece);
-    }
-  } else {
-    for(let i=0;i<14;i++){
-      const spark=document.createElement("i");
-      spark.className="loss-spark";
-      spark.style.left=`${12+Math.random()*76}%`;
-      spark.style.top=`${12+Math.random()*70}%`;
-      spark.style.animationDelay=`${Math.random()*.4}s`;
-      layer.appendChild(spark);
+  const layer = $("confetti"); layer.innerHTML = "";
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (kind === "win" || kind === "spectator") {
+      for (let i = 0; i < 80; i++) {
+        const piece = document.createElement("i");
+        piece.style.left = `${Math.random() * 100}%`;
+        piece.style.animationDelay = `${Math.random() * .7}s`;
+        piece.style.setProperty("--drift", `${Math.random() * 240 - 120}px`);
+        piece.style.background = ["#00ced1", "#00696b", "#b3543f", "#e1c299", "#fbdbb0"][i % 5];
+        layer.appendChild(piece);
+      }
+    } else {
+      for (let i = 0; i < 14; i++) {
+        const spark = document.createElement("i");
+        spark.className = "loss-spark";
+        spark.style.left = `${12 + Math.random() * 76}%`;
+        spark.style.top = `${12 + Math.random() * 70}%`;
+        spark.style.animationDelay = `${Math.random() * .4}s`;
+        layer.appendChild(spark);
+      }
     }
   }
-  resultTimer=setTimeout(()=>overlay.classList.add("hidden"),2800);
+  resultTimer = setTimeout(() => overlay.classList.add("hidden"), 2800);
 }
-function escapeHtml(s){return s.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
-function renderHistory(history=[]){
-  $("history").innerHTML=history.length?`<div class="history-list">${history.map(h=>`<div class="history-item">Ronde ${h.round}: <b>${h.winner===null?"Gelijk":escapeHtml(currentRoom.scores[h.winner]?.name||"Winnaar")}</b></div>`).join("")}</div>`:"<div class='history-empty'>Nog geen rondes gespeeld.</div>";
+
+function escapeHtml(s) { return s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+function renderHistory(list = []) {
+  $("history").innerHTML = list.length
+    ? `<div class="history-list">${list.map(h => `<div class="history-item p${(h.winner ?? -1) + 1}">Ronde ${h.round}: <b>${h.winner === null ? "Gelijk" : escapeHtml(currentRoom.scores[h.winner]?.name || "Winnaar")}</b></div>`).join("")}</div>`
+    : "<div class='history-empty'>Nog geen rondes gespeeld.</div>";
 }
-function startCountdown(at,key){
+
+function startCountdown(at, key) {
   clearInterval(countdownTimer);
-  const el=$("countdown");
+  const el = $("countdown");
   el.classList.remove("hidden");
-  const tick=()=>{
-    if(countdownKey!==key){clearInterval(countdownTimer);return;}
-    const remaining=at-Date.now();
-    let label;
-    if(remaining>2700) label="3";
-    else if(remaining>1700) label="2";
-    else if(remaining>700) label="1";
-    else if(remaining>0) label="START!";
-    else {
-      label="START!";
+  const tick = () => {
+    if (countdownKey !== key) { clearInterval(countdownTimer); return; }
+    const remaining = at - Date.now();
+    el.textContent = remaining > 2700 ? "3" : remaining > 1700 ? "2" : remaining > 700 ? "1" : "START!";
+    if (remaining <= 0) {
       clearInterval(countdownTimer);
-      setTimeout(()=>{
-        if(currentRoom?.status==="playing") el.classList.add("hidden");
-      },300);
+      setTimeout(() => { if (currentRoom?.status === "playing") el.classList.add("hidden"); }, 300);
     }
-    el.textContent=label;
   };
   tick();
-  countdownTimer=setInterval(tick,70);
+  countdownTimer = setInterval(tick, 70);
 }

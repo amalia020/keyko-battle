@@ -1,8 +1,14 @@
 {
-  "name": "typebattle-multiplayer",
-  "version": "1.0.0",
+  "name": "keyko-battle",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "scripts": { "start": "node server.mjs", "dev": "node server.mjs" },
-  "dependencies": { "ws": "^8.18.0" }
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node server.mjs",
+    "vendor": "node -e \"require('fs').copyFileSync('node_modules/peerjs/dist/peerjs.min.js','public/vendor/peerjs.min.js')\""
+  },
+  "devDependencies": {
+    "peerjs": "^1.5.5"
+  }
 }
