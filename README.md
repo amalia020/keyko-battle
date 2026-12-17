@@ -42,17 +42,17 @@ Netlify kan geen blijvende server (WebSockets) draaien. Daarom is er geen server
 
 ## Spelregels
 
-Iedereen krijgt dezelfde zin. Per ronde mag je **3 typefouten** maken; na elke fout sta je 1,5 seconde stil om je plek terug te vinden. Bij de **4e fout** lig je eruit. Elke ronde heeft een tijdslimiet (minstens 30 seconden, langer bij lange zinnen).
+Iedereen krijgt dezelfde zin. Per ronde mag je **3 typefouten** maken; na elke fout sta je 1,5 seconde stil om je plek terug te vinden. Bij de **4e fout** lig je eruit. Er is geen klok: een ronde duurt tot iedereen klaar is of eruit ligt.
 
-Welke spelvorm het wordt, hangt af van het aantal spelers bij de start:
+De organisator kiest in de wachtkamer de **spelvorm**. **Duel** staat standaard aan: dat is de oorspronkelijke versie, precies twee spelers, een derde kan alleen meekijken. Voor meer spelers kies je **Groep**.
 
-| | Duel (2 spelers) | Groepsbattle (3 tot 12 spelers) |
+| | Duel (2 spelers) | Groep (2 tot 12 spelers) |
 |---|---|---|
-| Ronde gewonnen | als eerste klaar, of de ander maakt een 4e fout | punten naar plek: 1e krijgt evenveel punten als er spelers zijn, 2e één minder, enzovoort; eruit of te laat is 0 |
+| Ronde gewonnen | als eerste klaar, of de ander maakt een 4e fout | punten naar plek: 1e krijgt evenveel punten als er spelers zijn, 2e één minder, enzovoort; eruit of niet klaar is 0 |
 | Kort / Normaal / Lang | eerste tot 3 / 5 / 7 gewonnen rondes | 5 / 8 / 12 rondes |
 | Einde | eindstand met snelheid en fouten | leaderboard: punten, rondes gewonnen, beste en gemiddelde WPM, fouten |
 
-De organisator kiest in de wachtkamer de **lengte** en het **niveau**:
+Daarnaast kiest de organisator de **lengte** en het **niveau**:
 
 - **Makkelijk**: korte zinnen, alleen kleine letters (`public/zinnen-makkelijk.js`)
 - **Gemiddeld**: langere zinnen, alleen kleine letters (`public/zinnen-gemiddeld.js`)
@@ -69,9 +69,11 @@ Samen ruim 450 zinnen. Binnen een battle komt een zin pas terug als de hele stap
 
 ### Scheidsrechter op de beamer
 
-Kies bij **Battle organiseren** voor **Ik leid, op de beamer**. De organisator speelt dan niet mee: leerlingen doen mee met de code, en de scheidsrechter start de battle. Code, zin en stand staan groot in beeld, zodat de hele groep vanaf de beamer meekijkt. Valt in een groepsbattle een speler weg, dan speelt de rest door. In een duel gaat de battle terug naar de wachtkamer.
+Kies bij **Battle organiseren** voor **Ik leid, op de beamer**. De organisator speelt dan niet mee: leerlingen doen mee met de code, en de scheidsrechter start de battle. Code, zin en stand staan groot in beeld, zodat de hele groep vanaf de beamer meekijkt. Valt in een groepsbattle een speler weg, dan speelt de rest door. Blijft een ronde hangen omdat iemand niet verder typt, dan kan de scheidsrechter hem met **Ronde stoppen** afsluiten; wie nog typte krijgt 0 punten. In een duel gaat de battle terug naar de wachtkamer.
 
 ## Grenzen
+
+- Iedereen moet dezelfde versie van de pagina hebben. Na een update: ververs de pagina op alle computers (Cmd+R). Een oude en een nieuwe versie kunnen elkaar niet vinden en zeggen dat ook.
 
 - **Het tabblad van de organisator moet open blijven.** Sluit dat, dan stopt de battle voor iedereen. Met een scheidsrechter op de beamer hebben de spelers dat probleem niet.
 - De organisator heeft een paar milliseconden voordeel: diens toetsen hoeven niet over het netwerk.

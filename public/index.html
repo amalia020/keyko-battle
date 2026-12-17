@@ -66,6 +66,13 @@
         <div class="lobby-head"><h3>Spelers <span id="playerCount" class="muted"></span></h3><span id="modeBadge" class="badge"></span></div>
         <div id="playerChips" class="chips"></div>
         <div class="settings">
+          <div class="setting setting-wide">
+            <small>SPELVORM</small>
+            <div class="seg seg-2" id="formatSeg">
+              <button data-format="duel">Duel<span>1 tegen 1</span></button>
+              <button data-format="groep">Groep<span>2 tot 12 spelers, met leaderboard</span></button>
+            </div>
+          </div>
           <div class="setting">
             <small>LENGTE</small>
             <div class="seg" id="lengthSeg">
@@ -109,12 +116,13 @@
       </section>
 
       <div class="card game-panel hidden" id="gamePanel">
-        <div class="round-line"><span id="roundLabel">RONDE 1</span><span id="timer"></span><span id="gameStatus"></span></div>
+        <div class="round-line"><span id="roundLabel">RONDE 1</span><span id="gameStatus"></span></div>
         <div id="countdown" class="countdown hidden">3</div>
         <div id="prompt" class="prompt is-empty"></div>
         <div class="typing-hint" id="typingHint"></div>
         <div class="lives" id="lives" aria-live="polite"></div>
         <p id="feedback" class="feedback" aria-live="polite"></p>
+        <div class="actions"><button id="endRoundBtn" class="secondary hidden">Ronde stoppen</button></div>
       </div>
 
       <!-- Eindstand. -->
@@ -136,7 +144,7 @@
       <div class="confetti" id="confetti"></div>
       <div class="result-card">
         <div class="result-icon" id="resultIcon">⚡</div>
-        <p class="eyebrow">RONDE VOORBIJ</p>
+        <p class="eyebrow" id="resultEyebrow">RONDE VOORBIJ</p>
         <h2 id="resultTitle">Goed gedaan!</h2>
         <p id="resultMessage"></p>
         <button id="resultClose" class="primary">Verder</button>
